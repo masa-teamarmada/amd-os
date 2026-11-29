@@ -7573,6 +7573,7 @@
     "normalized_phone": "統一表記電話",
     "note": "メモ",
     "note_md": "メモ",
+    "note_text_override": "支払通知書の備考指定",
     "notes": "メモ",
     "notice_no": "通知番号",
     "notice_text": "通知文章",

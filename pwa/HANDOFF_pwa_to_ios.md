@@ -84,4 +84,13 @@ PWA v3.165.36では01月別収支の報酬費用を稼働月の`basePay`へ訂�
 
 ## 2026-11-29 支払通知書の過去月発行と予定日変更
 
-PWA v3.165.39（`a5f761078`）では任意の支払月を選び、未発行の通知書を個別に発行できる。作成済みで未送付・未支払の通知書は、予定日を変更すると同じ通知書番号でPDFを再作成する。保存済み金額・立替・メンバー情報を再照合し、送付済み・支払済みの通知書は編集できない。共通DB列 `payout_notices.scheduled_payment_on` は本番適用済みで再適用不要。GAS Web Appは @1507 に更新済み。iOS/macOSの専用画面は未移植。しんの10月通知書の予定日は未変更で、PWA画面で実際の日付を選ぶ必要がある。正本は `pwa/spec/3-27-payout-notice-current-spec.md` と `pwa/manual/6-5-admin-payouts-reward-notice-spec.md`。
+PWA v3.165.39（`a5f761078`）では任意の支払月を選び、未発行の通知書を個別に発行できる。作成済みで未送付・未支払の通知書は、予定日を変更すると同じ通知書番号でPDFを再作成する。保存済み金額・立替・メンバー情報を再照合し、送付済み・支払済みの通知書は編集できない。共通DB列 `payout_notices.scheduled_payment_on` は本番適用済みで再適用不要。GAS Web Appは @1507 に更新済み。iOS/macOSの専用画面は未移植。しんの10月通知書の予定日は2026-11-30に変更済み（本番DBを2026-11-29に読戻し）。正本は `pwa/spec/3-27-payout-notice-current-spec.md` と `pwa/manual/6-5-admin-payouts-reward-notice-spec.md`。
+
+## 2026-11-29 支払通知書の備考編集
+
+PWAの03メンバー行で、未送付・未支払の正式通知書の備考を編集・削除できる。共通DB列 `payout_notices.note_text_override` は本番適用済みで再適用不要。NULL は自動文面、空文字は備考なし。PDFを同じ通知書番号・予定日で再作成し、備考指定を次回の再作成でも維持する。iOS/macOSの専用画面は未移植。正本は `pwa/spec/3-27-payout-notice-current-spec.md` と `pwa/manual/6-5-admin-payouts-reward-notice-spec.md`。
+
+| 仕様変更 | 設計正本 | マニュアル章 | 状態 |
+|---|---|---|---|
+| 未送付・未支払通知書の備考編集 | ios/DESIGN、spec3-27 | manual6-5 | 共通DB適用済み、Native未移植 |
+| PDF様式・報酬計算 | 変更なし | manual6-5 | 空の備考欄は従来どおり省略 |

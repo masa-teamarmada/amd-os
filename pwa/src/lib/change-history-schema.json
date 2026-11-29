@@ -2667,7 +2667,8 @@
     "paid_amount_yen",
     "reimbursement_yen",
     "reimbursement_ids",
-    "scheduled_payment_on"
+    "scheduled_payment_on",
+    "note_text_override"
   ],
   "poc_companies": [
     "id",

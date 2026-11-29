@@ -179,6 +179,7 @@ type PayoutNotice = {
   notice_no: string | null;
   pdf_url: string | null;
   scheduled_payment_on?: string | null;
+  note_text_override?: string | null;
   total_yen: number | null;
   reimbursement_yen?: number | null;
   last_generated_at?: string | null;
@@ -2144,14 +2145,14 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
     pending.run(reason);
   }
 
-  function issueNoticePdf(row: MemberPayoutRow, options: { forceReissue?: boolean; scheduledPaymentOn?: string; dateEditOnly?: boolean } = {}) {
+  function issueNoticePdf(row: MemberPayoutRow, options: { forceReissue?: boolean; scheduledPaymentOn?: string; dateEditOnly?: boolean; noteEditOnly?: boolean; noteText?: string } = {}) {
     if (monthDataPending) {
       setActionError("選択した支払月の読み込みが終わってから発行してください。");
       return;
     }
     const requestedYm = ym;
     const requestedPaymentOn = options.scheduledPaymentOn || scheduledPaymentOn;
-    if (ym < new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 7).replace("-", "") && !requestedPaymentOn) {
+    if (!options.noteEditOnly && ym < new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 7).replace("-", "") && !requestedPaymentOn) {
       setActionError("過去の支払月を発行するには、画面上部で実際の支払予定日を選択してください。");
       return;
     }
@@ -2161,15 +2162,17 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
     }
     requestAgreementConfirm({
       ...ISSUE_AGREEMENT_CONFIRM,
-      actionLabel: options.scheduledPaymentOn
+      actionLabel: options.noteEditOnly
+        ? `${row.memberName} の備考を変更してPDFを再作成`
+        : options.scheduledPaymentOn
         ? `${row.memberName} の支払予定日を変更してPDFを再作成`
         : `${row.memberName} の支払通知書を発行`,
       blockers: agreementBlockers.filter((blocker) => blocker.memberId === row.memberId),
-      run: (overrideReason) => void runIssueNoticePdf(row, overrideReason, requestedYm, requestedPaymentOn, Boolean(options.dateEditOnly)),
+      run: (overrideReason) => void runIssueNoticePdf(row, overrideReason, requestedYm, requestedPaymentOn, Boolean(options.dateEditOnly), Boolean(options.noteEditOnly), options.noteText),
     });
   }
 
-  async function runIssueNoticePdf(row: MemberPayoutRow, overrideReason: string, requestedYm: string, requestedPaymentOn: string, dateEditOnly: boolean) {
+  async function runIssueNoticePdf(row: MemberPayoutRow, overrideReason: string, requestedYm: string, requestedPaymentOn: string, dateEditOnly: boolean, noteEditOnly: boolean, noteText?: string) {
     const pdfWindow = openPdfPlaceholderWindow();
     // 発行中に支払月を切り替えても、操作を始めた月・メンバーのPDFを出す
     const requestedMemberId = row.memberId;
@@ -2181,10 +2184,11 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: dateEditOnly ? "update_notice_payment_date" : "issue_notice_pdf",
+          action: noteEditOnly ? "update_notice_note" : dateEditOnly ? "update_notice_payment_date" : "issue_notice_pdf",
           ym: requestedYm,
           memberId: requestedMemberId,
           scheduledPaymentOn: requestedPaymentOn || undefined,
+          noteText: noteEditOnly ? noteText : undefined,
           agreementOverrideReason: overrideReason || undefined,
         }),
       });
@@ -4298,19 +4302,28 @@ function PayoutNoticeActions({
   agreementBlocked: boolean;
   issuing: boolean;
   sendPreparing: boolean;
-  onIssueNoticePdf: (row: MemberPayoutRow, options?: { forceReissue?: boolean; scheduledPaymentOn?: string; dateEditOnly?: boolean }) => void;
+  onIssueNoticePdf: (row: MemberPayoutRow, options?: { forceReissue?: boolean; scheduledPaymentOn?: string; dateEditOnly?: boolean; noteEditOnly?: boolean; noteText?: string }) => void;
   onOpenPdf: (pdfUrl: string | null | undefined) => void;
   onUpdateNoticeSent: (row: MemberPayoutRow, patch: NoticeSavePatch) => void;
   onOpenSendMailModal: (row: MemberPayoutRow) => void;
 }) {
   const currentPaymentOn = row.notice?.scheduled_payment_on ||
     (row.notice?.ym ? payoutPlannedDateIso(row.notice.ym) : "");
+  const paymentYm = currentPaymentOn.replaceAll("-", "").slice(0, 6);
+  const automaticNote = row.notice && paymentYm !== row.notice.ym
+    ? `当初の支払予定月：${row.notice.ym.slice(0, 4)}年${Number(row.notice.ym.slice(4))}月`
+    : "";
+  const currentNote = row.notice?.note_text_override ?? automaticNote;
   const [editingPaymentOn, setEditingPaymentOn] = useState(false);
   const [draftPaymentOn, setDraftPaymentOn] = useState(currentPaymentOn);
+  const [editingNote, setEditingNote] = useState(false);
+  const [draftNote, setDraftNote] = useState(currentNote);
   useEffect(() => {
     setDraftPaymentOn(currentPaymentOn);
     setEditingPaymentOn(false);
-  }, [currentPaymentOn, row.notice?.last_generated_at]);
+    setDraftNote(currentNote);
+    setEditingNote(false);
+  }, [currentPaymentOn, currentNote, row.notice?.last_generated_at]);
 
   if (row.noticeExcluded) {
     return <span className="block text-right text-[11px] text-muted-foreground">通知対象外</span>;
@@ -4329,6 +4342,7 @@ function PayoutNoticeActions({
   const canOpenSendModal = !blocked && row.totalPay + row.reimbursementYen > 0 && !isSent && hasPdf && !row.noticeProfileStale;
   const earliestPaymentOn = new Date(Date.now() + 9 * 60 * 60 * 1000 + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const canChangePaymentOn = canIssuePdf && hasPdf && !row.noticeProfileStale && draftPaymentOn >= earliestPaymentOn && draftPaymentOn !== currentPaymentOn;
+  const canChangeNote = canIssuePdf && hasPdf && !row.noticeProfileStale && draftNote.trim() !== currentNote && draftNote.trim().length <= 500;
   const issueTitle = agreementBlocked
     ? "このメンバーは月初合意が未完了。押すと確認ダイアログが出て、はいを押したら発行する"
     : row.isSaved
@@ -4423,6 +4437,31 @@ function PayoutNoticeActions({
             </>
           ) : (
             <button type="button" onClick={() => setEditingPaymentOn(true)} disabled={!canIssuePdf} className="rounded px-1 text-sky-700 underline underline-offset-2 hover:text-sky-900 disabled:opacity-50">支払予定日を変更</button>
+          )}
+        </div>
+      )}
+      {hasPdf && !row.noticeProfileStale && !isSent && !row.notice?.paid_on && (
+        <div className="w-full text-right text-[11px]">
+          {editingNote ? (
+            <div className="ml-auto flex w-72 max-w-full flex-col gap-1.5 rounded-md border border-border bg-background p-2 text-left">
+              <label htmlFor={`notice-note-${row.memberId}`} className="font-medium">備考</label>
+              <textarea
+                id={`notice-note-${row.memberId}`}
+                value={draftNote}
+                maxLength={500}
+                rows={3}
+                onChange={(event) => setDraftNote(event.target.value)}
+                disabled={blocked}
+                className="w-full resize-y rounded border border-border bg-background px-2 py-1 text-[11px] focus-visible:outline-2 focus-visible:outline-sky-600 disabled:opacity-50"
+              />
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button type="button" onClick={() => setDraftNote("")} disabled={blocked || !draftNote} className="text-sky-700 underline underline-offset-2 hover:text-sky-900 disabled:opacity-50">備考を消す</button>
+                <button type="button" onClick={() => { setDraftNote(currentNote); setEditingNote(false); }} disabled={blocked} className="text-muted-foreground hover:text-foreground disabled:opacity-50">取消</button>
+                <button type="button" onClick={() => onIssueNoticePdf(row, { forceReissue: true, noteEditOnly: true, noteText: draftNote.trim() })} disabled={!canChangeNote} className="h-8 rounded border border-border px-2 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-sky-600 disabled:opacity-50">変更してPDF再作成</button>
+              </div>
+            </div>
+          ) : (
+            <button type="button" onClick={() => setEditingNote(true)} disabled={!canIssuePdf} className="rounded px-1 text-sky-700 underline underline-offset-2 hover:text-sky-900 disabled:opacity-50">備考を編集</button>
           )}
         </div>
       )}
