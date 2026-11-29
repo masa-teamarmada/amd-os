@@ -220,8 +220,10 @@ type PayoutNoticeRow = {
   member_id: string;
   ym: string;
   sent_at?: string | null;
+  paid_on?: string | null;
   notice_no?: string | null;
   pdf_url?: string | null;
+  scheduled_payment_on?: string | null;
   total_yen?: number | string | null;
   reimbursement_yen?: number | string | null;
   reimbursement_ids?: string[] | null;
@@ -246,6 +248,7 @@ export type GenerateNoticeResult = {
     | "member_profile_changed"
     | "template_version_changed"
     | "sent_protected"
+    | "paid_protected"
     | "agreement_gate"
     | "snapshot_sync_blocked";
   noticeNo?: string;
@@ -551,10 +554,21 @@ function ymPayoutDate(ym: string): Date {
   return new Date(Date.UTC(y, m, 0));
 }
 
-function ymDueDate(ym: string): Date {
-  const last = ymPayoutDate(ym);
-  last.setUTCDate(last.getUTCDate() - 3);
-  return last;
+export function defaultScheduledPaymentOn(ym: string): string {
+  const date = ymPayoutDate(ym);
+  if (date.getUTCDay() === 6) date.setUTCDate(date.getUTCDate() - 1);
+  if (date.getUTCDay() === 0) date.setUTCDate(date.getUTCDate() - 2);
+  return date.toISOString().slice(0, 10);
+}
+
+export function validScheduledPaymentOn(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function todayJst(): string {
+  return new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
 function formatDueDateTextJp(d: Date): string {
@@ -915,6 +929,9 @@ export function shouldRegenerateNotice(
   if (existing && !options.previewOnly && textValue(existing.sent_at)) {
     return { regenerate: false, reason: "sent_protected" };
   }
+  if (existing && !options.previewOnly && textValue(existing.paid_on)) {
+    return { regenerate: false, reason: "paid_protected" };
+  }
   if (options.force) return { regenerate: true, reason: "force" };
   if (options.previewOnly) return { regenerate: true, reason: "preview_always_regen" };
   if (!existing) return { regenerate: true, reason: "no_existing" };
@@ -959,6 +976,7 @@ export async function generateNoticePdfForMember(
     memberId: string;
     previewOnly?: boolean;
     force?: boolean;
+    scheduledPaymentOn?: string;
     /** 一括生成で事前に予約した通知書番号。並列採番の重複を避けるために使う */
     noticeNoOverride?: string;
   }
@@ -967,6 +985,11 @@ export async function generateNoticePdfForMember(
   const previewOnly = Boolean(options.previewOnly);
   const force = Boolean(options.force);
   const ym = data.ym;
+  const savedNotice = ((data.notices ?? []) as PayoutNoticeRow[])
+    .find((row) => row.member_id === memberId && row.ym === ym);
+  const scheduledPaymentOn = options.scheduledPaymentOn ||
+    textValue(savedNotice?.scheduled_payment_on) || defaultScheduledPaymentOn(ym);
+  const displayedPaymentYm = scheduledPaymentOn.slice(0, 4) + scheduledPaymentOn.slice(5, 7);
 
   const member = findMember(memberId, data.members);
   if (!member) {
@@ -987,7 +1010,7 @@ export async function generateNoticePdfForMember(
   // 摘要1行目は支払月、2行目は sourceYm の月次精算。繰越があればその旨を添える。
   const entries = baseEntries.map((entry) => {
     const span = sourceSpans.get(`${entry.project_id}:${entry.ym}:${memberId}`);
-    const description = payoutLineDescription(entry.project_name, ym);
+    const description = payoutLineDescription(entry.project_name, displayedPaymentYm);
     if (!span) {
       return {
         ...entry,
@@ -1013,7 +1036,7 @@ export async function generateNoticePdfForMember(
 
   const { data: existingRaw, error: existingError } = await db
     .from("payout_notices")
-    .select("member_id, ym, sent_at, notice_no, pdf_url, total_yen, last_generated_at, reimbursement_yen, reimbursement_ids")
+    .select("member_id, ym, sent_at, paid_on, notice_no, pdf_url, total_yen, scheduled_payment_on, last_generated_at, reimbursement_yen, reimbursement_ids")
     .eq("member_id", memberId)
     .eq("ym", ym)
     .maybeSingle();
@@ -1080,6 +1103,7 @@ export async function generateNoticePdfForMember(
   try {
     gasResult = await callGasPayoutNoticePdf({
       ym,
+      scheduledPaymentOn,
       memberId,
       noticeNo,
       payeeName,
@@ -1095,7 +1119,8 @@ export async function generateNoticePdfForMember(
         amountYen: row.amountYen,
       })),
       issuedAt,
-      noteText: "",
+      noteText: displayedPaymentYm === ym ? "" :
+        `当初の支払予定月：${ym.slice(0, 4)}年${Number(ym.slice(4))}月`,
       breakdown: entries.map((entry) => ({
         projectId: entry.project_id,
         projectName: entry.project_name,
@@ -1123,6 +1148,15 @@ export async function generateNoticePdfForMember(
       status: "failed",
       reason: "gas_error",
       error: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  if (textValue(gasResult.scheduledPaymentOn) !== scheduledPaymentOn) {
+    return {
+      memberId,
+      status: "failed",
+      reason: "gas_error",
+      error: "PDFの支払予定日を確認できませんでした。通知書は保存していません。",
     };
   }
 
@@ -1161,6 +1195,7 @@ export async function generateNoticePdfForMember(
           notice_no: actualNoticeNo,
           pdf_url: pdfUrl,
           total_yen: Math.round(totalYen),
+          scheduled_payment_on: scheduledPaymentOn,
           reimbursement_yen: Math.round(reimbursementYen),
           reimbursement_ids: reimbursements.map((row) => row.reimbursementId),
           last_generated_at: generatedAt,
@@ -1240,6 +1275,7 @@ export async function generateNoticePdfBulk(
     previewOnly?: boolean;
     force?: boolean;
     concurrency?: number;
+    scheduledPaymentOn?: string;
   }
 ): Promise<GenerateNoticeResult[]> {
   const concurrency = Math.max(1, Math.min(8, options.concurrency ?? BULK_NOTICE_CONCURRENCY));
@@ -1255,6 +1291,7 @@ export async function generateNoticePdfBulk(
         memberId,
         previewOnly: options.previewOnly,
         force: options.force,
+        scheduledPaymentOn: options.scheduledPaymentOn,
         noticeNoOverride: reservedNoticeNos.get(memberId),
       });
       results.push(result);
@@ -1281,6 +1318,7 @@ export async function clearStalePayoutNoticePdfs(
     .eq("ym", ym)
     .in("member_id", staleMemberIds)
     .is("sent_at", null)
+    .is("paid_on", null)
     .select("member_id");
   if (error) throw error;
   return { cleared: data?.length ?? 0 };
@@ -1542,7 +1580,7 @@ export function payoutNoticeTargetMemberIds(data: TargetData, onlyMemberIds: str
   for (const notice of (data.notices ?? []) as PayoutNoticeRow[]) {
     const memberId = textValue(notice.member_id);
     if (!memberId || excludedMemberIds.has(memberId)) continue;
-    if (textValue(notice.sent_at)) continue;
+    if (textValue(notice.sent_at) || textValue(notice.paid_on)) continue;
     if (yenValue(notice.total_yen) > 0 || textValue(notice.pdf_url)) targetMemberIds.add(memberId);
   }
 
@@ -1594,10 +1632,26 @@ function agreementGateBlockedResponse(data: TargetData, gate: PayoutAgreementGat
 export async function savePayoutDataSnapshot(
   db: SupabaseClient,
   ym: string,
-  options: { overrideReason?: string | null; actorEmail?: string | null } = {}
+  options: { overrideReason?: string | null; actorEmail?: string | null; memberId?: string } = {}
 ): Promise<SavePayoutSnapshotResult> {
-  const before = await loadTargetData(ym, { refreshRewards: true });
-  const allEntries = before.expectedEntries;
+  const isHistorical = ym < todayJst().replaceAll("-", "").slice(0, 6);
+  const before = await loadTargetData(ym, { refreshRewards: !isHistorical });
+  const allEntries = before.expectedEntries.filter((entry) => !options.memberId || entry.member_id === options.memberId);
+  const savedPayouts = (before.payouts ?? []) as MonthlyRewardPayoutRow[];
+  const savedPayoutByKey = new Map(savedPayouts.map((row) => [`${row.project_id}:${row.ym}:${row.member_id}`, row]));
+  if (isHistorical) {
+    for (const entry of allEntries) {
+      const saved = savedPayoutByKey.get(`${entry.project_id}:${entry.ym}:${entry.member_id}`);
+      if (saved && yenValue(saved.total_pay) !== entry.total_pay) {
+        return {
+          ok: false,
+          status: 409,
+          error: `${entry.member_id}の過去月の保存額と計算額が一致しないため発行を止めました。`,
+          data: before,
+        };
+      }
+    }
+  }
   const payoutExcludedMemberIds = ((before.members ?? []) as MemberRow[])
     .filter((member) => member.is_officer || member.exclude_from_payout_notice)
     .map((member) => member.member_id);
@@ -1615,6 +1669,7 @@ export async function savePayoutDataSnapshot(
 
   const gate = await enforceAgreementGateForAction(db, before, {
     targetAction: "save_payout_data",
+    memberIds: options.memberId ? [options.memberId] : null,
     overrideReason: options.overrideReason,
     actorEmail: options.actorEmail,
   });
@@ -1631,7 +1686,7 @@ export async function savePayoutDataSnapshot(
   const targetProjectIds = [...new Set((before.cycles as BillingCycleRow[]).map((cycle) => cycle.project_id))];
   const targetSourceYms = [...new Set((before.cycles as BillingCycleRow[]).map((cycle) => cycle.ym))];
 
-  if (payoutExcludedMemberIds.length > 0 && targetProjectIds.length > 0 && targetSourceYms.length > 0) {
+  if (!options.memberId && payoutExcludedMemberIds.length > 0 && targetProjectIds.length > 0 && targetSourceYms.length > 0) {
     const { error } = await db
       .from("monthly_reward_payout")
       .delete()
@@ -1645,29 +1700,35 @@ export async function savePayoutDataSnapshot(
       .delete()
       .eq("ym", ym)
       .in("member_id", payoutExcludedMemberIds)
-      .is("sent_at", null);
+      .is("sent_at", null)
+      .is("paid_on", null);
     if (noticeDeleteError) throw noticeDeleteError;
   }
 
-  if (entries.length > 0) {
+  // 確定済みの過去月は、保存行の金額が一致していても再 upsert しない。
+  // 未保存の対象行だけ作り、既存の確定値と更新時刻を守る。
+  const entriesToSave = isHistorical
+    ? entries.filter((entry) => !savedPayoutByKey.has(`${entry.project_id}:${entry.ym}:${entry.member_id}`))
+    : entries;
+  if (entriesToSave.length > 0) {
     const { error } = await db
       .from("monthly_reward_payout")
-      .upsert(entries.map(payoutEntryDbPayload), { onConflict: "project_id,ym,member_id" });
+      .upsert(entriesToSave.map(payoutEntryDbPayload), { onConflict: "project_id,ym,member_id" });
     if (error) throw error;
   }
 
   // 金額が変わったメンバーの古い pdf_url / last_generated_at を NULL クリアして、
   // 次回 cron payout-notice-prebuild または UI 一括発行で差分検出が再生成を発火するようにする。
-  // ただし sent_at が立っている (= 既にメンバーに送付済) 行は触らない (= 履歴保護)。
+  // ただし送付済み・支払済みの行は触らない (= 履歴保護)。
   const beforeNoticeByMember = new Map<string, number>();
-  const sentNoticeMemberIds = new Set<string>();
+  const protectedNoticeMemberIds = new Set<string>();
   for (const row of (before.notices ?? []) as PayoutNoticeRow[]) {
     beforeNoticeByMember.set(row.member_id, yenValue(row.total_yen));
-    if (textValue(row.sent_at)) sentNoticeMemberIds.add(row.member_id);
+    if (textValue(row.sent_at) || textValue(row.paid_on)) protectedNoticeMemberIds.add(row.member_id);
   }
   const staleMemberIds = notices
     .filter((notice) => {
-      if (sentNoticeMemberIds.has(notice.member_id)) return false;
+      if (protectedNoticeMemberIds.has(notice.member_id)) return false;
       const previous = beforeNoticeByMember.get(notice.member_id);
       return typeof previous === "number" && previous !== notice.total_yen;
     })
@@ -1686,7 +1747,8 @@ export async function savePayoutDataSnapshot(
   }
   const staleNoticeRowsToDelete = ((before.notices ?? []) as PayoutNoticeRow[])
     .filter((notice) => {
-      if (textValue(notice.sent_at)) return false;
+      if (options.memberId && notice.member_id !== options.memberId) return false;
+      if (textValue(notice.sent_at) || textValue(notice.paid_on)) return false;
       // 合意待ちで同期対象から外したメンバーは「支払対象から消えた」わけではないので、
       // 既存の通知書行を消さない
       if (agreementBlockedMemberIdSet.has(notice.member_id)) return false;
@@ -1701,16 +1763,21 @@ export async function savePayoutDataSnapshot(
       .eq("ym", ym)
       .in("member_id", staleNoticeRowsToDelete)
       .is("sent_at", null)
+      .is("paid_on", null)
       .select("member_id");
     if (error) throw error;
     deletedStaleNoticeRows = data?.length ?? 0;
   }
 
-  const noticesToUpsert = notices.filter((notice) => !sentNoticeMemberIds.has(notice.member_id));
+  const noticesToUpsert = notices.filter((notice) => !protectedNoticeMemberIds.has(notice.member_id));
   if (noticesToUpsert.length > 0) {
     const { error } = await db
       .from("payout_notices")
-      .upsert(noticesToUpsert, { onConflict: "member_id,ym" });
+      .upsert(noticesToUpsert.map((notice) => ({
+        ...notice,
+        scheduled_payment_on: ((before.notices ?? []) as PayoutNoticeRow[])
+          .find((row) => row.member_id === notice.member_id)?.scheduled_payment_on ?? null,
+      })), { onConflict: "member_id,ym" });
     if (error) throw error;
   }
 
@@ -1718,7 +1785,7 @@ export async function savePayoutDataSnapshot(
   return {
     ok: true,
     data: after,
-    savedPayoutRows: entries.length,
+    savedPayoutRows: entriesToSave.length,
     savedNoticeRows: noticesToUpsert.length,
     clearedStaleNoticePdfs,
     deletedStaleNoticeRows,
@@ -1799,7 +1866,7 @@ export async function PATCH(req: NextRequest) {
           .maybeSingle(),
         db
           .from("payout_notices")
-          .select("member_id, ym, sent_at, notice_no, pdf_url, total_yen, last_generated_at, reimbursement_yen, reimbursement_ids")
+          .select("member_id, ym, sent_at, notice_no, pdf_url, total_yen, scheduled_payment_on, last_generated_at, reimbursement_yen, reimbursement_ids")
           .eq("member_id", memberId)
           .eq("ym", ym)
           .maybeSingle(),
@@ -1833,7 +1900,12 @@ export async function PATCH(req: NextRequest) {
           { status: 409 }
         );
       }
-      const dueDateText = formatDueDateTextJp(ymDueDate(ym));
+      const paymentOn = textValue(latestNotice?.scheduled_payment_on) || defaultScheduledPaymentOn(ym);
+      const reviewDue = new Date(`${paymentOn}T00:00:00Z`);
+      reviewDue.setUTCDate(reviewDue.getUTCDate() - 3);
+      const earliestReviewDue = new Date(`${todayJst()}T00:00:00Z`);
+      earliestReviewDue.setUTCDate(earliestReviewDue.getUTCDate() + 1);
+      const dueDateText = formatDueDateTextJp(reviewDue < earliestReviewDue ? earliestReviewDue : reviewDue);
       const defaultBody = composePayoutNoticeMailBody(memberName, dueDateText);
       const clientTotalYen = Number.isFinite(Number(body.totalYen))
         ? Math.round(Number(body.totalYen))
@@ -1923,6 +1995,7 @@ export async function PATCH(req: NextRequest) {
             notice_no: mailNoticeNo,
             pdf_url: mailPdfUrl,
             total_yen: mailTotalYen,
+            scheduled_payment_on: latestNotice?.scheduled_payment_on ?? null,
           },
           { onConflict: "member_id,ym" }
         );
@@ -1963,7 +2036,7 @@ export async function PATCH(req: NextRequest) {
       const db = createAdminClient();
       const { data: existing, error: existingError } = await db
         .from("payout_notices")
-        .select("member_id, ym, sent_at, notice_no, pdf_url, total_yen")
+        .select("member_id, ym, sent_at, notice_no, pdf_url, total_yen, scheduled_payment_on")
         .eq("member_id", memberId)
         .eq("ym", ym)
         .maybeSingle();
@@ -2004,6 +2077,7 @@ export async function PATCH(req: NextRequest) {
             notice_no: noticeNo,
             pdf_url: pdfUrl,
             total_yen: totalYen,
+            scheduled_payment_on: (existing as PayoutNoticeRow | null)?.scheduled_payment_on ?? null,
           },
           { onConflict: "member_id,ym" }
         );
@@ -2026,14 +2100,38 @@ export async function PATCH(req: NextRequest) {
     if (!ym || !memberId) {
       return NextResponse.json({ ok: false, error: "ym and memberId are required" }, { status: 400 });
     }
+    const scheduledPaymentOn = textValue(body.scheduledPaymentOn);
+    const currentYm = todayJst().replaceAll("-", "").slice(0, 6);
+    if (ym < currentYm && !scheduledPaymentOn) {
+      return NextResponse.json({ ok: false, error: "過去の支払月は実際の支払予定日を指定してください。" }, { status: 400 });
+    }
+    if (scheduledPaymentOn && (!validScheduledPaymentOn(scheduledPaymentOn) || scheduledPaymentOn <= todayJst())) {
+      return NextResponse.json({ ok: false, error: "支払予定日は明日以降の実在する日付を指定してください。" }, { status: 400 });
+    }
 
     try {
       const db = createAdminClient();
+      if (!previewOnly) {
+        const { data: existingNotice, error: existingError } = await db
+          .from("payout_notices")
+          .select("sent_at, paid_on")
+          .eq("member_id", memberId)
+          .eq("ym", ym)
+          .maybeSingle();
+        if (existingError) throw existingError;
+        if (existingNotice?.sent_at || existingNotice?.paid_on) {
+          return NextResponse.json(
+            { ok: false, error: "送付済み・支払済みの通知書は発行し直せません。" },
+            { status: 409 }
+          );
+        }
+      }
       const snapshot = previewOnly
         ? null
         : await savePayoutDataSnapshot(db, ym, {
             overrideReason: textValue(body.agreementOverrideReason),
             actorEmail: auth.user.email,
+            memberId,
           });
       if (snapshot && !snapshot.ok) return payoutSaveBlockedResponse(snapshot);
       const data = await loadTargetData(ym);
@@ -2051,6 +2149,7 @@ export async function PATCH(req: NextRequest) {
         memberId,
         previewOnly,
         force: true,
+        scheduledPaymentOn: scheduledPaymentOn || undefined,
       });
 
       if (result.status === "failed") {
@@ -2060,6 +2159,8 @@ export async function PATCH(req: NextRequest) {
       if (result.status === "skipped") {
         const error = result.reason === "sent_protected"
           ? "送付済みの支払通知書は再発行できません。先に送付取消で未送付に戻してください。"
+          : result.reason === "paid_protected"
+            ? "支払済みの支払通知書は再発行できません。"
           : result.reason === "no_entries"
             ? "no payout entries for notice"
             : `支払通知書PDFが再生成されませんでした (${result.reason ?? "skipped"})`;
@@ -2111,6 +2212,20 @@ export async function PATCH(req: NextRequest) {
     if (!ym) {
       return NextResponse.json({ ok: false, error: "ym is required" }, { status: 400 });
     }
+    const scheduledPaymentOn = textValue(body.scheduledPaymentOn);
+    const currentYm = todayJst().replaceAll("-", "").slice(0, 6);
+    if (ym < currentYm && !scheduledPaymentOn) {
+      return NextResponse.json({ ok: false, error: "過去の支払月は実際の支払予定日を指定してください。" }, { status: 400 });
+    }
+    if (scheduledPaymentOn && (!validScheduledPaymentOn(scheduledPaymentOn) || scheduledPaymentOn <= todayJst())) {
+      return NextResponse.json({ ok: false, error: "支払予定日は明日以降の実在する日付を指定してください。" }, { status: 400 });
+    }
+    if (ym < currentYm) {
+      return NextResponse.json(
+        { ok: false, error: "過去月の通知書は、保存済み額を確認しながらメンバーごとに発行してください。" },
+        { status: 409 }
+      );
+    }
 
     try {
       const db = createAdminClient();
@@ -2160,6 +2275,7 @@ export async function PATCH(req: NextRequest) {
         memberIds: allowedMemberIds,
         previewOnly,
         force,
+        scheduledPaymentOn: scheduledPaymentOn || undefined,
         concurrency: BULK_NOTICE_CONCURRENCY,
       });
       const agreementBlockedResults: GenerateNoticeResult[] = [...agreementBlockedMemberIds]

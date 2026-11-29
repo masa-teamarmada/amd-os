@@ -91,6 +91,7 @@ function payoutCreatePwaNoticePdf(payload){
   // 立替精算は実費 (税込)。報酬とは別枠で合算し、消費税を上乗せしない
   const reimbursementYen = Math.round(Number(payload.reimbursementYen || 0));
   const issuedAtJst = String(payload.issuedAtJst || payload.issuedAt || payoutNowJstIso()).trim();
+  const scheduledPaymentOn = String(payload.scheduledPaymentOn || "").trim();
   const breakdownText = payoutPwaNoticeBreakdownText_(payload.breakdown, payload.breakdownText);
   const reimbursementText = payoutPwaNoticeBreakdownText_(payload.reimbursements, payload.reimbursementText);
 
@@ -100,6 +101,11 @@ function payoutCreatePwaNoticePdf(payload){
   if (!isFinite(totalYen) || totalYen < 0) throw new Error("totalYen invalid");
   if (!isFinite(reimbursementYen) || reimbursementYen < 0) throw new Error("reimbursementYen invalid");
   if (totalYen + reimbursementYen <= 0) throw new Error("totalYen invalid");
+  if (scheduledPaymentOn && (
+    !/^\d{4}-\d{2}-\d{2}$/.test(scheduledPaymentOn) ||
+    isNaN(Date.parse(`${scheduledPaymentOn}T00:00:00Z`)) ||
+    new Date(`${scheduledPaymentOn}T00:00:00Z`).toISOString().slice(0, 10) !== scheduledPaymentOn
+  )) throw new Error("scheduledPaymentOn invalid");
 
   let payeeName = String(payload.payeeName || "").trim();
   let payeeAddress = String(payload.payeeAddress || "").trim();
@@ -132,6 +138,7 @@ function payoutCreatePwaNoticePdf(payload){
     reimbursementText,
     noteText: String(payload.noteText || "").trim(),
     issuedAtJst,
+    scheduledPaymentOn,
     noticeNo
   });
 
@@ -146,9 +153,19 @@ function payoutCreatePwaNoticePdf(payload){
     pdfUrl: file.getUrl(),
     fileId: file.getId(),
     issuedAtJst,
+    scheduledPaymentOn: scheduledPaymentOn || payoutPwaDefaultPaymentOn_(ym),
     totalYen: Math.round(totalYen),
     reimbursementYen: Math.round(reimbursementYen)
   };
+}
+
+function payoutPwaDefaultPaymentOn_(ym){
+  const y = Number(ym.slice(0,4));
+  const m = Number(ym.slice(4,6));
+  const d = new Date(Date.UTC(y, m, 0));
+  if (d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1);
+  if (d.getUTCDay() === 0) d.setUTCDate(d.getUTCDate() - 2);
+  return d.toISOString().slice(0,10);
 }
 
 const PAYOUT_NOTICE_DESC_LINE_BREAK_ = "\u2028";
@@ -262,8 +279,8 @@ function payoutBuildNoticePdfBlob_(p){
   };
 
   const issueDate = formatDateJa(issuedAtJst ? issuedAtJst.slice(0,10) : payoutNowJstIso().slice(0,10));
-  const payDate = calcPayDateFromYm(ym);
-  const subject = `${Number(ym.slice(4,6))}月末お支払予定のご連絡`;
+  const payDate = String(p.scheduledPaymentOn || "").trim() || calcPayDateFromYm(ym);
+  const subject = `${formatDateJa(payDate)}お支払予定のご連絡`;
   // /admin/payouts の支払額は税抜。支払通知書で消費税10%を上乗せする。
   const tax = taxBreakdownFromTaxExcludedYen(totalYen);
   const details = splitBreakdown(breakdownText);

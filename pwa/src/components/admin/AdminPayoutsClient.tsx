@@ -178,6 +178,7 @@ type PayoutNotice = {
   sent_at: string | null;
   notice_no: string | null;
   pdf_url: string | null;
+  scheduled_payment_on?: string | null;
   total_yen: number | null;
   reimbursement_yen?: number | null;
   last_generated_at?: string | null;
@@ -1507,7 +1508,9 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
   const initialPayload = initialData?.ym === initialYm ? initialData : null;
   const skipInitialFetchRef = useRef(Boolean(initialPayload));
   const backgroundReloadingRef = useRef(false);
+  const payoutLoadSequenceRef = useRef(0);
   const [ym, setYm] = useState(initialYm);
+  const [scheduledPaymentOn, setScheduledPaymentOn] = useState("");
   const [data, setData] = useState<PayoutData | null>(initialPayload);
   const [loading, setLoading] = useState(false);
   const [hint, setHint] = useState(() => initialPayload ? payoutDataHint(initialPayload.ym, initialPayload, Boolean(initialPayload.refreshedRewards)) : "");
@@ -1996,13 +1999,16 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
       (snapshotSyncNeeded
         ? `表示中のDBスナップショット差分: 報酬明細 ${unsyncedPayoutEntryCount}件 / 通知額 ${unsyncedNoticeCount}件。発行・送付時は同期してから進む。画面は読み取りだけで定期更新する`
         : "最新計算額が monthly_reward_payout と payout_notices.total_yen に同期済み");
+  const monthDataPending = !data || data.ym !== ym;
   const bulkPdfBaseDisabled =
+    monthDataPending ||
     loading ||
     noticeSavingMemberId != null ||
     paymentNudgeSending ||
     bulkPdfMode != null ||
     memberRows.length === 0;
-  const bulkIssueDisabled = bulkPdfBaseDisabled || hasBudgetBlocker;
+  const isHistoricalPaymentMonth = ym < new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 7).replace("-", "");
+  const bulkIssueDisabled = bulkPdfBaseDisabled || hasBudgetBlocker || isHistoricalPaymentMonth;
   const saveAndIssueDisabled = bulkIssueDisabled;
   const bulkPreviewTitle = agreementConfirmTitle ?? "全員分の確認用PDFを並列生成 (DB保存なし・正式PDFは更新しない)";
   const bulkIssueTitle = agreementConfirmTitle ??
@@ -2011,7 +2017,9 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
       : snapshotSyncNeeded
         ? "最新計算額を同期してから全員分の支払通知書PDFを並列発行"
         : "全員分の支払通知書PDFを並列発行 (差分検出あり)");
-  const saveAndIssueTitle = agreementConfirmTitle ??
+  const saveAndIssueTitle = isHistoricalPaymentMonth
+    ? "過去月は各メンバーの保存済み額を確認して個別発行"
+    : agreementConfirmTitle ??
     (memberRows.length === 0
       ? "対象メンバーがいない"
       : hasBudgetBlocker
@@ -2049,6 +2057,7 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
   }
 
   async function loadForYm(nextYm: string, options: { refreshRewards?: boolean; silent?: boolean } = {}) {
+    const requestId = ++payoutLoadSequenceRef.current;
     if (!options.silent) {
       setLoading(true);
       setHint(options.refreshRewards ? "報酬キャッシュを再計算中..." : "");
@@ -2063,16 +2072,17 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
       if (!res.ok || payload.ok === false) {
         throw new Error(payload.error || `load failed (${res.status})`);
       }
+      if (requestId !== payoutLoadSequenceRef.current) return;
       setData(payload);
       void loadAgreementGateForYm(nextYm);
       if (!options.silent) setHint(payoutDataHint(nextYm, payload, Boolean(options.refreshRewards)));
     } catch (err) {
-      if (!options.silent) {
+      if (requestId === payoutLoadSequenceRef.current && !options.silent) {
         setData(null);
         setHint(err instanceof Error ? err.message : "読込エラー");
       }
     } finally {
-      if (!options.silent) setLoading(false);
+      if (requestId === payoutLoadSequenceRef.current) setLoading(false);
     }
   }
 
@@ -2130,6 +2140,16 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
   }
 
   function issueNoticePdf(row: MemberPayoutRow, options: { forceReissue?: boolean } = {}) {
+    if (monthDataPending) {
+      setActionError("選択した支払月の読み込みが終わってから発行してください。");
+      return;
+    }
+    const requestedYm = ym;
+    const requestedPaymentOn = scheduledPaymentOn;
+    if (ym < new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 7).replace("-", "") && !requestedPaymentOn) {
+      setActionError("過去の支払月を発行するには、画面上部で実際の支払予定日を選択してください。");
+      return;
+    }
     if (row.notice?.pdf_url && !options.forceReissue) {
       openPdfUrl(payoutNoticePdfViewUrl(row.notice.ym, row.memberId));
       return;
@@ -2138,14 +2158,13 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
       ...ISSUE_AGREEMENT_CONFIRM,
       actionLabel: `${row.memberName} の支払通知書を発行`,
       blockers: agreementBlockers.filter((blocker) => blocker.memberId === row.memberId),
-      run: (overrideReason) => void runIssueNoticePdf(row, overrideReason),
+      run: (overrideReason) => void runIssueNoticePdf(row, overrideReason, requestedYm, requestedPaymentOn),
     });
   }
 
-  async function runIssueNoticePdf(row: MemberPayoutRow, overrideReason: string) {
+  async function runIssueNoticePdf(row: MemberPayoutRow, overrideReason: string, requestedYm: string, requestedPaymentOn: string) {
     const pdfWindow = openPdfPlaceholderWindow();
-    // 発行中にまさが支払月を切り替えても、開いた時点で要求した月・メンバーのPDFを出す
-    const requestedYm = ym;
+    // 発行中に支払月を切り替えても、操作を始めた月・メンバーのPDFを出す
     const requestedMemberId = row.memberId;
     setNoticeSavingMemberId(row.memberId);
     setActionError(null);
@@ -2158,6 +2177,7 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
           action: "issue_notice_pdf",
           ym: requestedYm,
           memberId: requestedMemberId,
+          scheduledPaymentOn: requestedPaymentOn || undefined,
           agreementOverrideReason: overrideReason || undefined,
         }),
       });
@@ -2341,6 +2361,16 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
   }
 
   function runBulkPdf(previewOnly: boolean, options: { force?: boolean } = {}) {
+    if (monthDataPending) {
+      setActionError("選択した支払月の読み込みが終わってから発行してください。");
+      return;
+    }
+    const requestedYm = ym;
+    const requestedPaymentOn = scheduledPaymentOn;
+    if (ym < new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 7).replace("-", "")) {
+      setActionError("過去月の通知書は、保存済み額を確認しながらメンバーごとに発行してください。");
+      return;
+    }
     if (memberRows.length === 0) {
       setHint("対象メンバーがいない");
       return;
@@ -2353,14 +2383,16 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
           ? "全員分の支払通知書PDFを強制再発行"
           : "全員分の支払通知書PDFを一括発行",
       blockers: agreementBlockers,
-      run: (overrideReason) => void runBulkPdfNow(previewOnly, options, overrideReason),
+      run: (overrideReason) => void runBulkPdfNow(previewOnly, options, overrideReason, requestedYm, requestedPaymentOn),
     });
   }
 
   async function runBulkPdfNow(
     previewOnly: boolean,
     options: { force?: boolean },
-    overrideReason: string
+    overrideReason: string,
+    requestedYm: string,
+    requestedPaymentOn: string
   ) {
     const mode = previewOnly ? "preview" : "issue";
     setBulkPdfMode(mode);
@@ -2375,7 +2407,8 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: previewOnly ? "bulk_preview_notice_pdf" : "bulk_issue_notice_pdf",
-          ym,
+          ym: requestedYm,
+          scheduledPaymentOn: requestedPaymentOn || undefined,
           force: options.force === true,
           agreementOverrideReason: overrideReason || undefined,
         }),
@@ -2492,9 +2525,15 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
     <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center gap-2 border-b border-border pb-2 text-xs">
         <label className="flex items-center gap-2 font-medium">支払月
-          <select value={ym} onChange={(event) => { const nextYm = event.target.value; setYm(nextYm); const url = new URL(window.location.href); url.searchParams.set("ym", nextYm); window.history.replaceState(null, "", url); }} disabled={loading || noticeSavingMemberId != null} className="h-8 border border-border bg-background px-2 font-mono focus-visible:outline-2 focus-visible:outline-sky-600">
-            {ymOptions.map((option) => <option key={option} value={option}>{fmtYm(option)}</option>)}
+          <select value={ym} onChange={(event) => { const nextYm = event.target.value; setYm(nextYm); setScheduledPaymentOn(""); const url = new URL(window.location.href); url.searchParams.set("ym", nextYm); window.history.replaceState(null, "", url); }} disabled={loading || noticeSavingMemberId != null} className="h-8 border border-border bg-background px-2 font-mono focus-visible:outline-2 focus-visible:outline-sky-600">
+            {(ymOptions.includes(ym) ? ymOptions : [ym, ...ymOptions]).map((option) => <option key={option} value={option}>{fmtYm(option)}</option>)}
           </select>
+        </label>
+        <label className="flex items-center gap-2 font-medium">別の月
+          <input type="month" value={`${ym.slice(0, 4)}-${ym.slice(4, 6)}`} onChange={(event) => { const nextYm = event.target.value.replace("-", ""); if (!/^\d{4}(0[1-9]|1[0-2])$/.test(nextYm)) return; setYm(nextYm); setScheduledPaymentOn(""); const url = new URL(window.location.href); url.searchParams.set("ym", nextYm); window.history.replaceState(null, "", url); }} disabled={loading || noticeSavingMemberId != null} className="h-8 border border-border bg-background px-2 font-mono focus-visible:outline-2 focus-visible:outline-sky-600" />
+        </label>
+        <label className="flex items-center gap-2 font-medium">実際の支払予定日
+          <input type="date" value={scheduledPaymentOn} min={new Date(Date.now() + 9 * 60 * 60 * 1000 + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)} onChange={(event) => setScheduledPaymentOn(event.target.value)} disabled={loading || noticeSavingMemberId != null} className="h-8 border border-border bg-background px-2 font-mono focus-visible:outline-2 focus-visible:outline-sky-600" />
         </label>
         <span className="text-[11px] text-muted-foreground">稼働月とは別。翌月以降の支払予定もここで選ぶ</span>
         <button type="button" onClick={() => loadForYm(ym)} disabled={loading || noticeSavingMemberId != null} className="h-8 border border-border px-3 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-sky-600 disabled:opacity-50">{loading ? "読込中…" : "再読込"}</button>
@@ -2503,7 +2542,11 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
           <a href="#payout-checks" className="underline underline-offset-2">02 発行前確認</a>
           <a href="#payout-members" className="underline underline-offset-2">03 作成・送付</a>
         </nav>
-        <span className="ml-auto text-[11px] text-muted-foreground">支払予定日 {payoutPlannedDate(ym)} · PDF上の支払予定日</span>
+        <span className="ml-auto text-[11px] text-muted-foreground">{scheduledPaymentOn
+          ? `PDFの支払予定日 ${scheduledPaymentOn}`
+          : isHistoricalPaymentMonth
+            ? "過去月の発行は実際の支払予定日を指定"
+            : `PDFの支払予定日 ${payoutPlannedDate(ym)}`}</span>
       </div>
       <PayoutSeasonPlan ym={ym} refreshToken={data} onOpenMonthly={(projectId, sourceYm, label) => { void openMonthlyModal(projectId, sourceYm, label); }} />
 
@@ -2632,7 +2675,7 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
             <button
               type="button"
               onClick={() => runBulkPdf(true)}
-              disabled={bulkPdfBaseDisabled}
+              disabled={bulkPdfBaseDisabled || isHistoricalPaymentMonth}
               title={bulkPreviewTitle}
               className="h-8 rounded-md border border-border bg-background px-3 text-[11px] hover:bg-muted/40 disabled:opacity-50"
             >
@@ -2811,6 +2854,7 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
                       {row.totalPay + row.reimbursementYen === 0 ? <span className="text-[11px] text-muted-foreground">発行なし</span> : <PayoutNoticeActions
                         row={row}
                         disabled={
+                          monthDataPending ||
                           loading ||
                           noticeSavingMemberId != null ||
                           noticeMailSending ||
@@ -4257,7 +4301,7 @@ function PayoutNoticeActions({
   }
 
   const blocked = disabled || issuing || sendPreparing;
-  const canIssuePdf = !blocked && row.totalPay + row.reimbursementYen > 0;
+  const canIssuePdf = !blocked && !row.notice?.sent_at && !row.notice?.paid_on && row.totalPay + row.reimbursementYen > 0;
   const canPreviewPdf = !blocked && row.totalPay + row.reimbursementYen > 0;
   const isSent = Boolean(row.notice?.sent_at);
   const canClearSent = !blocked && isSent;
@@ -4337,6 +4381,9 @@ function PayoutNoticeActions({
         )}
         {row.notice?.sent_at && (
           <span className="ml-1">送付 {new Date(row.notice.sent_at).toLocaleString("ja-JP")}</span>
+        )}
+        {row.notice?.scheduled_payment_on && (
+          <span className="ml-1">支払予定 {row.notice.scheduled_payment_on}</span>
         )}
       </div>
       {row.noticeProfileStale && (

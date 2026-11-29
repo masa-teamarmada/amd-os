@@ -8119,6 +8119,7 @@
     "scenario": "試算条件",
     "scenario_id": "試算条件（参照先）",
     "schedule_key": "予定識別子",
+    "scheduled_payment_on": "支払予定日",
     "scheduled_nudge_at": "予定確認依頼日時",
     "schema_version": "構造版",
     "scope": "対象範囲",

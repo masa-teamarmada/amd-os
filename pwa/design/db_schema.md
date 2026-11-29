@@ -4300,6 +4300,7 @@ PRIMARY KEY: `member_id, ym`
 | 9 | `paid_amount_yen` | `int4` | NULL | `` |
 | 10 | `reimbursement_yen` | `int4` | NULL | `` |
 | 11 | `reimbursement_ids` | `jsonb` | NULL | `` |
+| 12 | `scheduled_payment_on` | `date` | NULL | `` |
 
 ## poc_companies
 
