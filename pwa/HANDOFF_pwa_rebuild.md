@@ -951,3 +951,15 @@ body.excelでmodel/tables/pdfと出力順を管理。Excelは専用目録＋数�
 | 他プラットフォーム | 既存APIの応答に任意のhandoff状態を追加 | 対象外 | iOS/macOS UI・DB schema変更なし |
 | 理論・評価式 | bzm/model | 対象外 | 変更なし |
 2026-10-30 closeout: v3.163.76 / 280f6c39 is on main, origin/main, and production. Desktop Chrome confirmed /admin/payouts defaults to November on October 30 and Shin ID026 shows 55,200 yen before tax for November payment. Formal PDF remains unissued. Previous Vercel deployment stop was lifted.
+## 2026-11-29 支払通知書の本人額照合とあび固定額
+
+- ZMPの202611以降の固定月額をあび40,200円・こう19,500円に更新。migration `20261129064139` のSQLを本番へ適用し、CLI履歴を適用済みに修復。202611・202612報酬キャッシュは再計算・読戻し済み。2027年以降はcycleのみで報酬キャッシュ未生成。
+- SOLちこの2026-10-08合意時Slack添付画像と現行本人向け画面は6〜12月の各配分額・合計555,990円が一致。かるの合計854,085円は2026-10-02の運用記録と現行画面で一致。6〜8月の2人は保存済み支払明細と通知書を照合。かる9〜12月は2026-10-02の報酬計算ログとも一致。
+- 01月別収支は発生額ではなく本人の「支払配分額」を計算対象月の費用にする。03の11月通知書かる134,838円・ちこ87,727円は8月計算分。入金日・振込日で月を動かさない。未送付の通知書は送信していない。
+- 変更正本はspec3-27、操作はmanual6-5・7-1、画面契約はFEATURE_REGISTRY。iOS/macOS専用UIは未移植。
+
+| 新仕様/仕様変更 | design正本 | OSマニュアル章 | 状態 |
+|---|---|---|---|
+| 本人支払配分と01・03の照合 | spec3-27 / FEATURE_REGISTRY / ios/DESIGN | manual6-5 | 同期済み |
+| あびの固定月額40,200円 | migration20261129064139 / spec3-27 / ios/DESIGN | manual7-1 | DB適用・読戻し済み |
+| 理論・数式 | 変更なし | 対象外 | 報酬入力と表示の訂正 |

@@ -29,8 +29,8 @@ export type SeasonExpense = { projectId: string | null; ym: string; amountYen: n
 export const SEASON_METRICS = [
   ["income", "売上 · 本契約", "flow"],
   ["extraIncome", "売上 · 別契約", "flow"],
-  ["regularAccrued", "発生報酬 · 本契約", "flow"],
-  ["extraAccrued", "発生報酬 · 別財布", "flow"],
+  ["regularAccrued", "支払配分 · 本契約", "flow"],
+  ["extraAccrued", "支払配分 · 別財布", "flow"],
   ["reimbursement", "立替経費 · 実費", "flow"],
   ["other", "登録済み追加支出", "flow"],
   ["net", "差引収支", "flow"],
@@ -39,7 +39,7 @@ export const SEASON_METRICS = [
 ] as const;
 export type SeasonMetric = typeof SEASON_METRICS[number][0];
 export type SeasonCell = Record<SeasonMetric, number | null>;
-export type SeasonPaymentCell = Pick<SeasonCell, "regularAccrued" | "extraAccrued"> & { sourceYms?: string[] };
+export type SeasonPaymentCell = Pick<SeasonCell, "regularAccrued" | "extraAccrued"> & { sourceYms?: string[]; basis?: "confirmed" | "calculated" };
 export type SeasonMemberPayment = {
   memberId: string; memberName: string;
   cells: Record<string, SeasonPaymentCell>; totals: SeasonPaymentCell;
@@ -154,20 +154,22 @@ export function buildPayoutSeasonPlan(input: {
         }
         const memberCell = payment.cells[ym] ??= { regularAccrued: 0, extraAccrued: 0 };
         memberCell.sourceYms = [...new Set([...(memberCell.sourceYms ?? []), ym])];
-        const totalBase = knownAmount(member.basePay ?? member.base_pay);
-        const extraBase = knownAmount(member.extraBasePay ?? member.extra_base_pay ?? 0);
-        const regularBase = knownAmount(member.regularBasePay ?? member.regular_base_pay ?? (totalBase == null || extraBase == null ? null : totalBase - extraBase));
-        if (!profile || regularBase == null || extraBase == null || (totalBase != null && regularBase + extraBase !== totalBase)) {
+        const confirmed = member.payoutSnapshotAmountUnknown === false || record(member.payoutAmountOverride)?.kind === "confirmed_payment_amount";
+        const total = knownAmount(member.totalPay ?? member.total_pay);
+        const extra = knownAmount(member.extraPaidYen ?? member.extra_paid_yen ?? 0);
+        const regular = knownAmount(member.regularPaidYen ?? member.regular_paid_yen ?? (total == null || extra == null ? null : total - extra));
+        if (!profile || total == null || regular == null || extra == null || regular + extra !== total) {
           cell(ym).regularAccrued = null; cell(ym).extraAccrued = null; cell(ym).debt = null;
           memberCell.regularAccrued = null; memberCell.extraAccrued = null;
-          const note = !profile ? "報酬の対象者を確認" : "発生報酬・原資内訳を確認";
+          const note = !profile ? "報酬の対象者を確認" : "支払配分・原資内訳を確認";
           if (!row.notes.includes(note)) row.notes.push(note);
           continue;
         }
-        add(cell(ym), "regularAccrued", regularBase);
-        add(cell(ym), "extraAccrued", extraBase);
-        memberCell.regularAccrued = sum([memberCell.regularAccrued, regularBase]);
-        memberCell.extraAccrued = sum([memberCell.extraAccrued, extraBase]);
+        memberCell.basis = confirmed ? "confirmed" : "calculated";
+        add(cell(ym), "regularAccrued", regular);
+        add(cell(ym), "extraAccrued", extra);
+        memberCell.regularAccrued = sum([memberCell.regularAccrued, regular]);
+        memberCell.extraAccrued = sum([memberCell.extraAccrued, extra]);
         add(cell(ym), "debt", amount(member.stockYen ?? member.stock_yen ?? member.deferredYen ?? member.deferred_yen));
       }
     }

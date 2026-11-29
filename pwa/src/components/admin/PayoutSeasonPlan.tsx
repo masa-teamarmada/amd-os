@@ -17,7 +17,7 @@ function paymentTotal(cell: SeasonPaymentCell) {
 }
 function paymentBreakdown(cell: SeasonPaymentCell) {
   const yen = (value: number | null) => value == null ? "未計算" : `${number.format(value)}円`;
-  return `発生報酬：本契約 ${yen(cell.regularAccrued)} · 別財布 ${yen(cell.extraAccrued)}`;
+  return `${cell.basis === "confirmed" ? "確定額" : cell.basis === "calculated" ? "計算見込み" : "支払配分額"}：本契約 ${yen(cell.regularAccrued)} · 別財布 ${yen(cell.extraAccrued)}`;
 }
 
 /** Align the previous month after the actual sticky columns, regardless of page offsets. */
@@ -62,10 +62,10 @@ export function PayoutSeasonPlanView({ ym, plan: current, loading = false, error
     const wrapper = scrollRef.current;
     if (wrapper) scrollToPaymentContext(wrapper, ym);
   }, [current?.paymentYm, ym]);
-  const shown: MatrixRow[] = metrics.filter(([key]) => key !== "extraAccrued" && (full || ["net", "regularAccrued", "debt"].includes(key))).map(([metric, label]) => ({ key: metric, metric, label: metric === "regularAccrued" ? "発生報酬計" : label, combinePay: metric === "regularAccrued" }));
+  const shown: MatrixRow[] = metrics.filter(([key]) => key !== "extraAccrued" && (full || ["net", "regularAccrued", "debt"].includes(key))).map(([metric, label]) => ({ key: metric, metric, label: metric === "regularAccrued" ? "支払配分計" : label, combinePay: metric === "regularAccrued" }));
   const aggregateRows = shown.filter(({ metric }) => ["income", "regularAccrued", "net", "debt"].includes(metric));
   function projectRows(project: SeasonProjectPlan): MatrixRow[] {
-    return shown.flatMap((row) => row.metric !== "regularAccrued" ? [row] : project.memberPayments.length ? project.memberPayments.map((member) => ({ ...row, key: `member:${member.memberId}`, label: `発生 · ${member.memberName}`, member })) : [{ ...row, label: project.missingMonths.length ? "発生 · メンバー未計算" : "発生 · 対象者なし" }]);
+    return shown.flatMap((row) => row.metric !== "regularAccrued" ? [row] : project.memberPayments.length ? project.memberPayments.map((member) => ({ ...row, key: `member:${member.memberId}`, label: `配分 · ${member.memberName}`, member })) : [{ ...row, label: project.missingMonths.length ? "配分 · メンバー未計算" : "配分 · 対象者なし" }]);
   }
   function rowTotal(project: SeasonProjectPlan, row: MatrixRow) {
     return row.member ? paymentTotal(row.member.totals) : row.combinePay ? paymentTotal(project.totals) : project.totals[row.metric];
@@ -89,8 +89,8 @@ export function PayoutSeasonPlanView({ ym, plan: current, loading = false, error
       const outsideDebt = metric === "debt" && project?.startYm != null && (month < project.startYm || month > project.endYm!);
       const label = outsideDebt ? "対象期間外" : value == null ? "報酬計算または支出額が未確認" : `${number.format(value)}円`;
       const classes = `border-b border-r border-border/60 px-2 py-1 text-right font-mono tabular-nums ${styles(value, metric)}`;
-      return <td key={month} data-payout-month={month} className={classes} title={`${project?.projectName ?? "全PJ合計"} / ${row.label} / ${ymLabel(month)}稼働月 / ${label}${row.combinePay ? `（${paymentBreakdown(payment)}）` : ""}`}>
-        {project && row.member && value != null && value > 0 && sourceYms.length === 1 ? <button type="button" className="w-full text-right underline decoration-border underline-offset-2 hover:text-sky-700 focus-visible:outline-2 focus-visible:outline-sky-600" onClick={() => onOpenMonthly(project.projectId, sourceYms[0], `${project.projectName} ${ymLabel(sourceYms[0])}稼働分`)} aria-label={`${project.projectName} ${row.member.memberName} ${ymLabel(month)}発生報酬の根拠を見る`}>{valueLabel(value)}</button> : project && metric === "debt" && !outsideDebt ? <button type="button" className="w-full text-right underline decoration-border underline-offset-2 hover:text-sky-700 focus-visible:outline-2 focus-visible:outline-sky-600" onClick={() => onOpenMonthly(project.projectId, month, `${project.projectName} ${ymLabel(month)}`)} aria-label={`${project.projectName} ${ymLabel(month)}の報酬根拠を見る`}>{valueLabel(value)}</button> : outsideDebt ? "·" : valueLabel(value)}
+      return <td key={month} data-payout-month={month} className={classes} title={`${project?.projectName ?? "全PJ合計"} / ${row.label} / ${ymLabel(month)}計算対象月 / ${label}${row.combinePay ? `（${paymentBreakdown(payment)}）` : ""}`}>
+        {project && row.member && value != null && value > 0 && sourceYms.length === 1 ? <button type="button" className="w-full text-right underline decoration-border underline-offset-2 hover:text-sky-700 focus-visible:outline-2 focus-visible:outline-sky-600" onClick={() => onOpenMonthly(project.projectId, sourceYms[0], `${project.projectName} ${ymLabel(sourceYms[0])}計算分`)} aria-label={`${project.projectName} ${row.member.memberName} ${ymLabel(month)}支払配分の根拠を見る`}>{valueLabel(value)}</button> : project && metric === "debt" && !outsideDebt ? <button type="button" className="w-full text-right underline decoration-border underline-offset-2 hover:text-sky-700 focus-visible:outline-2 focus-visible:outline-sky-600" onClick={() => onOpenMonthly(project.projectId, month, `${project.projectName} ${ymLabel(month)}`)} aria-label={`${project.projectName} ${ymLabel(month)}の報酬根拠を見る`}>{valueLabel(value)}</button> : outsideDebt ? "·" : valueLabel(value)}
       </td>;
     });
   }
@@ -99,6 +99,7 @@ export function PayoutSeasonPlanView({ ym, plan: current, loading = false, error
       <h2 id="payout-season-plan-title" className="text-sm font-semibold">01 全PJのシーズン収支予定</h2>
       {current && <span className="text-xs text-muted-foreground">{current.projects.length} PJ · {ymLabel(current.months[0])}〜{ymLabel(current.months.at(-1)!)} · 円</span>}
       <div className="ml-auto flex items-center gap-1 text-xs">
+        <Link href="/admin/kiyo?task=reward-outlook" className="px-2 text-sky-700 underline underline-offset-2">本人向け報酬見通しを照合</Link>
         <Link href="/admin/season-pl" className="px-2 text-sky-700 underline underline-offset-2">シーズン予実</Link>
       </div>
     </div>
@@ -109,13 +110,13 @@ export function PayoutSeasonPlanView({ ym, plan: current, loading = false, error
     {error ? <div role="alert" className="border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950">{error}<button type="button" onClick={onReload} className="ml-3 underline">収支予定を再読込</button></div> : current ? <>
       <PayoutSeasonBudget projects={current.projects} onOpenMonthly={onOpenMonthly} />
       <div className="flex flex-wrap items-center gap-2 pt-2 text-xs">
-        <h3 className="mr-auto font-semibold">月別収支（稼働月）</h3>
+        <h3 className="mr-auto font-semibold">月別収支（計算対象月）</h3>
         <button type="button" onClick={() => setFull(!full)} aria-pressed={full} className="h-7 border border-border px-2 hover:bg-muted focus-visible:outline-2 focus-visible:outline-sky-600">{full ? "報酬中心にする" : "収支明細も表示"}</button>
-        <button type="button" onClick={jumpToPayment} className="h-7 border border-border px-2 hover:bg-muted focus-visible:outline-2 focus-visible:outline-sky-600">今月の稼働へ</button>
+        <button type="button" onClick={jumpToPayment} className="h-7 border border-border px-2 hover:bg-muted focus-visible:outline-2 focus-visible:outline-sky-600">前月の計算分へ</button>
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
-        <span>売上と発生報酬は稼働月に表示（税抜）。別契約の売上は対象期間に月割り。入金日・振込日では月を動かさない。</span>
-        <span>発生報酬は振込対象者別。本契約＋別財布を表示。支払通知書の配分額と支払時の端数加算は上の年間支払表と03で確認。</span>
+        <span>売上と支払配分は計算対象月に表示（税抜）。別契約の売上は対象期間に月割り。入金日・振込日では月を動かさない。</span>
+        <span>報酬は本人の「支払配分額」と同じ月額。確定済みの月は保存額を優先し、未確定の月は計算見込みを表示。繰越分や切上げ加算も含む。</span>
         <span>差引＝売上−メンバー報酬−立替経費−登録済み追加支出。立替経費は利用月、追加支出は登録された予定月。支払原資と配分の超過は上の報酬予算表で確認。</span>
         <span>「期間計」は表示月の収支合計。「最終残高」は累計収支なら表の最終月末、未払報酬なら各PJのシーズン最終月末の残高。月ごとの残高は足さない。</span>
       </div>
@@ -150,7 +151,7 @@ export function PayoutSeasonPlanView({ ym, plan: current, loading = false, error
               {index === 0 && <th rowSpan={rows.length} scope="rowgroup" className="sticky left-0 z-20 border-b border-r border-border bg-background px-2 py-1 text-left align-top">
                 <Link href={`/project/${project.projectId}/cockpit`} className="font-semibold text-sky-800 hover:underline">{project.projectName}</Link>
                 <div className="mt-1 font-mono text-[10px] font-normal text-muted-foreground">{ymLabel(project.startYm!)}<br />〜{ymLabel(project.endYm!)}</div>
-                {full && <div className="mt-2 text-[10px] font-normal text-muted-foreground">今月の発生報酬<div className="font-mono text-foreground">{valueLabel(rewardTotal(project, false))}</div>以降の発生報酬<div className="font-mono text-foreground">{valueLabel(rewardTotal(project, true))}</div></div>}
+                {full && <div className="mt-2 text-[10px] font-normal text-muted-foreground">今月の月別報酬<div className="font-mono text-foreground">{valueLabel(rewardTotal(project, false))}</div>以降の月別報酬<div className="font-mono text-foreground">{valueLabel(rewardTotal(project, true))}</div></div>}
                 {project.missingMonths.length > 0 && <div className="mt-1 font-normal text-amber-800" title={project.missingMonths.map(ymLabel).join("、")}>未計算 {project.missingMonths.length}月</div>}
                 {project.notes.map((note) => <div key={note} className="mt-1 text-[10px] font-normal text-muted-foreground">{note}</div>)}
               </th>}

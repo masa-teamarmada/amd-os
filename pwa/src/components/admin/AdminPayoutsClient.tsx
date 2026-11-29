@@ -2654,7 +2654,7 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
             </details>
           </div>
         </div>
-        <p className="text-[11px] text-muted-foreground">各明細の稼働月と発生報酬は01の月別収支に対応する。支払額には以前の未払分の分割支払や端数加算が含まれる。全員分PDF一括発行で正式PDFを作成し、内容を確認してから各行の「送付」へ進む。</p>
+        <p className="text-[11px] text-muted-foreground">各明細の計算対象月と支払額は01の月別収支の支払配分に対応する。発生報酬とは別の額で、以前の未払分や端数加算を含む。全員分PDF一括発行で正式PDFを作成し、内容を確認してから各行の「送付」へ進む。</p>
         <div className="overflow-hidden rounded-lg border border-border">
           <table data-amie-list="records" className="w-full text-[12px]">
             <thead className="border-b border-border bg-muted/40">
@@ -2683,7 +2683,7 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
                       <td className="px-3 py-2">
                           <div className="font-semibold">{row.memberName}</div>
                           <div className="font-mono text-[10px] text-muted-foreground">{row.memberId}</div>
-                          {(row.regularBasePay > 0 || row.extraBasePay > 0) && (
+                          {!row.entries.some((entry) => entry.payoutAmountOverride?.kind === "confirmed_payment_amount") && (row.regularBasePay > 0 || row.extraBasePay > 0) && (
                             <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
                               {row.regularBasePay > 0 && <span className="rounded bg-emerald-100 px-1 text-emerald-800">発生 · 本契約 {fmtYen(row.regularBasePay)}</span>}
                               {row.extraBasePay > 0 && <span className="rounded bg-indigo-100 px-1 text-indigo-800">発生 · 別財布 {fmtYen(row.extraBasePay)}</span>}
@@ -2733,24 +2733,24 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
                                   projectId: entry.projectId,
                                   ym: entry.ym,
                                   memberId: entry.memberId,
-                                  label: `${row.memberName} / ${project?.project_name ?? entry.projectId} / ${fmtYm(entry.ym)} 稼働分`,
+                                  label: `${row.memberName} / ${project?.project_name ?? entry.projectId} / ${fmtYm(entry.ym)} 計算分`,
                                 })
                               }
                               className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded px-1 py-0.5 text-left text-[11px] hover:bg-muted/60 focus:outline-none focus:ring-1 focus:ring-foreground/20"
                             >
                               <span className="font-medium">{project?.project_name ?? entry.projectId}</span>
                                 <span className="font-mono text-muted-foreground">{fmtYm(entry.ym)}</span>
-                                <span className="text-muted-foreground">{fmtPt(entry.earnedPt)}</span>
-                                <span className="text-muted-foreground">発生 {fmtYen(entry.basePay)}</span>
+                                {entry.payoutAmountOverride?.kind !== "confirmed_payment_amount" ? <span className="text-muted-foreground">{fmtPt(entry.earnedPt)}</span> : null}
+                                {!entry.payoutAmountOverride || entry.payoutAmountOverride.kind !== "confirmed_payment_amount" ? <span className="text-muted-foreground">発生 {fmtYen(entry.basePay)}</span> : null}
                                 {entry.payoutAmountOverride ? (
                                   <span
                                     className="rounded border border-sky-200 bg-sky-50 px-1 text-sky-900"
                                     title={`${entry.payoutAmountOverride.reason} / 承認: ${entry.payoutAmountOverride.authorizedBy}`}
                                   >
-                                    {entry.payoutAmountOverride.kind === "confirmed_payment_amount" ? "今回の確定額" : "事前合意額"}：計算値 {fmtFlowYen(entry.payoutAmountOverride.calculatedTotalPayYen)} → {fmtFlowYen(entry.payoutAmountOverride.amountYen)}
+                                    {entry.payoutAmountOverride.kind === "confirmed_payment_amount" ? `確定額 ${fmtFlowYen(entry.payoutAmountOverride.amountYen)}` : `事前合意額：計算値 ${fmtFlowYen(entry.payoutAmountOverride.calculatedTotalPayYen)} → ${fmtFlowYen(entry.payoutAmountOverride.amountYen)}`}
                                   </span>
                                 ) : null}
-                                {entry.carryInYen > 0 ? (
+                                {entry.payoutAmountOverride?.kind !== "confirmed_payment_amount" && entry.carryInYen > 0 ? (
                                   <span className="text-sky-700">繰越 {fmtYen(entry.carryInYen)}</span>
                                 ) : null}
                                   <span className="font-medium">{row.notice?.paid_on ? "支払済みの通知額" : "支払"} 税抜 {fmtFlowYen(entry.totalPay)}</span>
@@ -2758,7 +2758,7 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
                                 {entry.stockYen > 0 ? (
                                   <span className="text-amber-700">未払い残 {fmtYen(entry.stockYen)}</span>
                                 ) : null}
-                                {entry.grossDueYen > entry.totalPay ? (
+                                {entry.payoutAmountOverride?.kind !== "confirmed_payment_amount" && entry.grossDueYen > entry.totalPay ? (
                                   <span className="text-muted-foreground">発生+繰越 {fmtYen(entry.grossDueYen)}</span>
                                 ) : null}
                               </button>

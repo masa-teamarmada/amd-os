@@ -44,7 +44,7 @@ assert.equal(payable.budgetYen, 645, "既存の社内割当150円と未充当5�
 assert.equal(payable.totalYen, 297);
 assert.equal(payable.remainingYen, 348, "表示を簡潔にしても既存の割当を追加支払へ開放しない");
 const matrix = buildPayoutSeasonPlan({ paymentYm: "202607", projects: [{ project_id: "fixture", project_name: "検証", status: "active", payment_due_rule: "next_month_end", payment_due_day: null }], plans: [plan], cycles: overlaid, members: profiles, extraRevenueRows: [] });
-assert.equal(matrix.projects[0].totals.regularAccrued, 400, "月別収支は振込額290円ではなく稼働月の発生報酬を計上する。is_officerだけで除外しない");
+assert.equal(matrix.projects[0].totals.regularAccrued, 290, "保存済み額と未確定の支払配分を計算対象月へ置く。is_officerだけで除外しない");
 assert.deepEqual(matrix.projects[0].memberPayments.find((member) => member.memberId === "a")?.cells["202606"].sourceYms, ["202606"], "月別収支の報酬根拠は同じ稼働月へ進む");
 assert.equal(buildSeasonAllocation({ ...plan, budget_yen: 100 }, overlaid, profiles, months).remainingYen, -202);
 assert.equal(buildSeasonAllocation({ ...plan, budget_yen: 100 }, overlaid, profiles, months).status, "overallocated");

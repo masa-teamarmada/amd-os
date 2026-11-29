@@ -13,21 +13,21 @@ const cycles: SeasonBilling[] = ["202601", "202602", "202603"].map((ym, index) =
 const base = { paymentYm: "202602", projects: [project], plans: [plan], cycles, members: [{ member_id: "external", code_name: "かる", member_name: "正式名" }, { member_id: "officer", is_officer: true, exclude_from_payout_notice: true }, { member_id: "excluded", exclude_from_payout_notice: true }], extraRevenueRows: [] };
 const actual = buildPayoutSeasonPlan(base);
 const row = actual.projects[0];
-assert.equal(row.cells["202602"].regularAccrued, 300, "稼働月の発生額を使い、支払配分額は使わない");
+assert.equal(row.cells["202602"].regularAccrued, 500, "本人画面の支払配分額を計算対象月へ置く");
 assert.equal(row.cells["202606"]?.regularAccrued, undefined, "請求・支払月へ報酬を動かさない");
 assert.equal(row.cells["202601"].income, 1000);
 assert.equal(row.cells["202602"].income, 1000);
 assert.equal(row.cells["202603"].income, 1000, "本契約売上は稼働月へ置く");
-assert.equal(row.totals.regularAccrued, 900, "役員・通知対象外を対象者の発生額に混ぜない");
-assert.equal(row.totals.extraAccrued, 150);
+assert.equal(row.totals.regularAccrued, 1500, "役員・通知対象外を対象者の支払配分へ混ぜない");
+assert.equal(row.totals.extraAccrued, 300);
 assert.equal(row.totals.debt, 50, "未払残高を月間合算しない");
-assert.equal(row.totals.net, 1950);
+assert.equal(row.totals.net, 1200);
 assert.equal(actual.months[0], "202601", "シーズン前半を省略しない");
 assert.equal(actual.months.at(-1), "202603", "シーズン最終稼働月まで表示する");
 assert.equal(row.memberPayments.length, 1, "役員・通知対象外の個人行を作らない");
 assert.equal(row.memberPayments[0].memberName, "かる", "既存の作成一覧と同じコードネームを使う");
-assert.deepEqual(row.memberPayments[0].cells["202601"], { regularAccrued: 300, extraAccrued: 50, sourceYms: ["202601"] }, "個人行は稼働月に本契約・別財布の発生額を保持する");
-assert.deepEqual(row.memberPayments[0].totals, { regularAccrued: 900, extraAccrued: 150 });
+assert.deepEqual(row.memberPayments[0].cells["202601"], { regularAccrued: 500, extraAccrued: 100, sourceYms: ["202601"], basis: "calculated" }, "確定前は本人画面と同じ支払配分見込みを使う");
+assert.deepEqual(row.memberPayments[0].totals, { regularAccrued: 1500, extraAccrued: 300 });
 
 const missing = buildPayoutSeasonPlan({ ...base, cycles: cycles.filter((cycle) => cycle.ym !== "202602") });
 assert.equal(missing.projects[0].cells["202602"].regularAccrued, null, "未計算を予算や0円で埋めない");
@@ -54,7 +54,7 @@ const multiple = buildPayoutSeasonPlan({
 });
 const multipleProject = multiple.projects[0];
 assert.deepEqual(multipleProject.memberPayments.map((member) => member.memberName), ["かる", "2人目"]);
-assert.deepEqual(multipleProject.memberPayments[1].cells["202601"], { regularAccrued: 200, extraAccrued: 50, sourceYms: ["202601"] }, "別財布は個人の報酬へ一度だけ加える");
+assert.deepEqual(multipleProject.memberPayments[1].cells["202601"], { regularAccrued: 200, extraAccrued: 50, sourceYms: ["202601"], basis: "calculated" }, "別財布は個人の配分へ一度だけ加える");
 for (const month of multiple.months) {
   for (const metric of ["regularAccrued", "extraAccrued"] as const) {
     assert.equal(multipleProject.memberPayments.reduce((total, member) => total + member.cells[month][metric]!, 0), multipleProject.cells[month][metric], "各月の個人額合計が既存PJ報酬と一致する");
@@ -64,7 +64,7 @@ const noWorkMonth = buildPayoutSeasonPlan({ ...base, cycles: cycles.map((cycle) 
 assert.deepEqual(noWorkMonth.projects[0].memberPayments[0].cells["202602"], { regularAccrued: 0, extraAccrued: 0 }, "計算済みで参加のない月は個人額も0円");
 
 const expenses = buildPayoutSeasonPlan({ ...base, expenses: [{ projectId: project.project_id, ym: "202602", amountYen: 101, kind: "reimbursement" }, { projectId: project.project_id, ym: "202603", amountYen: 99, kind: "other" }] });
-assert.equal(expenses.projects[0].totals.net, 1750, "立替実費と追加支出を一度だけ控除する");
+assert.equal(expenses.projects[0].totals.net, 1000, "立替実費と追加支出を一度だけ控除する");
 assert.equal(expenses.projects[0].totals.reimbursement, 101, "立替に消費税を再加算しない");
 
 const old = { ...plan, plan_cycle_id: "old", period_start_ym: "202301", period_end_ym: "202312" };
@@ -91,6 +91,16 @@ const deferredPayment = buildPayoutSeasonPlan({
   ],
   members: [{ member_id: "chiko", code_name: "ちこ" }], extraRevenueRows: [],
 });
-assert.deepEqual(["202608", "202609", "202610"].map((ym) => deferredPayment.projects[0].memberPayments[0].cells[ym].regularAccrued), [74287, 47958, 0], "稼働停止後の分割支払を月別の発生報酬へ加えない");
+assert.deepEqual(["202608", "202609", "202610"].map((ym) => deferredPayment.projects[0].memberPayments[0].cells[ym].regularAccrued), [87727, 92300, 80000], "本人画面の支払配分は稼働停止後の分割分も同じ計算対象月へ置く");
 assert.equal(deferredPayment.projects[0].cells["202610"].debt, 121293, "支払の繰越残高は別行で保つ");
+const confirmed = buildPayoutSeasonPlan({
+  ...base,
+  cycles: cycles.map((cycle) => cycle.ym === "202602" ? {
+    ...cycle, reward_summary_json: { members: [
+      { memberId: "external", basePay: 97360, regularBasePay: 63960, extraBasePay: 33400, totalPay: 40200, regularPaidYen: 40200, extraPaidYen: 0, payoutSnapshotAmountUnknown: false, payoutAmountOverride: { kind: "confirmed_payment_amount" }, stockYen: 0 },
+    ] },
+  } : cycle),
+});
+assert.deepEqual(confirmed.projects[0].memberPayments[0].cells["202602"], { regularAccrued: 40200, extraAccrued: 0, sourceYms: ["202602"], basis: "confirmed" }, "未納品の開発分や古い計算額より稼働月の確定額を優先する");
+assert.equal(confirmed.projects[0].cells["202602"].net, -39200, "確定額を同じ稼働月の収支へ反映する");
 console.log("支払通知書のシーズン収支: 稼働月の売上・報酬・別契約按分・未計算・期末残高の検証に合格");
