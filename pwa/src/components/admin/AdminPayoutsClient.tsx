@@ -622,6 +622,11 @@ function payoutPlannedDate(ym: string) {
   return `${date.getUTCFullYear()}/${date.getUTCMonth() + 1}/${date.getUTCDate()}`;
 }
 
+function payoutPlannedDateIso(ym: string) {
+  const [year, month, day] = payoutPlannedDate(ym).split("/");
+  return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+}
+
 function fmtYm(ym: string) {
   return ym && ym.length === 6 ? `${ym.slice(0, 4)}/${ym.slice(4)}` : ym;
 }
@@ -2139,13 +2144,13 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
     pending.run(reason);
   }
 
-  function issueNoticePdf(row: MemberPayoutRow, options: { forceReissue?: boolean } = {}) {
+  function issueNoticePdf(row: MemberPayoutRow, options: { forceReissue?: boolean; scheduledPaymentOn?: string; dateEditOnly?: boolean } = {}) {
     if (monthDataPending) {
       setActionError("選択した支払月の読み込みが終わってから発行してください。");
       return;
     }
     const requestedYm = ym;
-    const requestedPaymentOn = scheduledPaymentOn;
+    const requestedPaymentOn = options.scheduledPaymentOn || scheduledPaymentOn;
     if (ym < new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 7).replace("-", "") && !requestedPaymentOn) {
       setActionError("過去の支払月を発行するには、画面上部で実際の支払予定日を選択してください。");
       return;
@@ -2156,13 +2161,15 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
     }
     requestAgreementConfirm({
       ...ISSUE_AGREEMENT_CONFIRM,
-      actionLabel: `${row.memberName} の支払通知書を発行`,
+      actionLabel: options.scheduledPaymentOn
+        ? `${row.memberName} の支払予定日を変更してPDFを再作成`
+        : `${row.memberName} の支払通知書を発行`,
       blockers: agreementBlockers.filter((blocker) => blocker.memberId === row.memberId),
-      run: (overrideReason) => void runIssueNoticePdf(row, overrideReason, requestedYm, requestedPaymentOn),
+      run: (overrideReason) => void runIssueNoticePdf(row, overrideReason, requestedYm, requestedPaymentOn, Boolean(options.dateEditOnly)),
     });
   }
 
-  async function runIssueNoticePdf(row: MemberPayoutRow, overrideReason: string, requestedYm: string, requestedPaymentOn: string) {
+  async function runIssueNoticePdf(row: MemberPayoutRow, overrideReason: string, requestedYm: string, requestedPaymentOn: string, dateEditOnly: boolean) {
     const pdfWindow = openPdfPlaceholderWindow();
     // 発行中に支払月を切り替えても、操作を始めた月・メンバーのPDFを出す
     const requestedMemberId = row.memberId;
@@ -2174,7 +2181,7 @@ export function AdminPayoutsClient({ initialYm, ymOptions, initialData = null }:
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "issue_notice_pdf",
+          action: dateEditOnly ? "update_notice_payment_date" : "issue_notice_pdf",
           ym: requestedYm,
           memberId: requestedMemberId,
           scheduledPaymentOn: requestedPaymentOn || undefined,
@@ -4291,11 +4298,20 @@ function PayoutNoticeActions({
   agreementBlocked: boolean;
   issuing: boolean;
   sendPreparing: boolean;
-  onIssueNoticePdf: (row: MemberPayoutRow, options?: { forceReissue?: boolean }) => void;
+  onIssueNoticePdf: (row: MemberPayoutRow, options?: { forceReissue?: boolean; scheduledPaymentOn?: string; dateEditOnly?: boolean }) => void;
   onOpenPdf: (pdfUrl: string | null | undefined) => void;
   onUpdateNoticeSent: (row: MemberPayoutRow, patch: NoticeSavePatch) => void;
   onOpenSendMailModal: (row: MemberPayoutRow) => void;
 }) {
+  const currentPaymentOn = row.notice?.scheduled_payment_on ||
+    (row.notice?.ym ? payoutPlannedDateIso(row.notice.ym) : "");
+  const [editingPaymentOn, setEditingPaymentOn] = useState(false);
+  const [draftPaymentOn, setDraftPaymentOn] = useState(currentPaymentOn);
+  useEffect(() => {
+    setDraftPaymentOn(currentPaymentOn);
+    setEditingPaymentOn(false);
+  }, [currentPaymentOn, row.notice?.last_generated_at]);
+
   if (row.noticeExcluded) {
     return <span className="block text-right text-[11px] text-muted-foreground">通知対象外</span>;
   }
@@ -4311,6 +4327,8 @@ function PayoutNoticeActions({
   const hasPdf = Boolean(row.notice?.pdf_url) && row.isSaved && !totalMismatch && !reimbursementMismatch && !String(row.notice?.notice_no || "").startsWith("PREVIEW-");
   const canConfirmPdf = canPreviewPdf && hasPdf && !row.noticeProfileStale;
   const canOpenSendModal = !blocked && row.totalPay + row.reimbursementYen > 0 && !isSent && hasPdf && !row.noticeProfileStale;
+  const earliestPaymentOn = new Date(Date.now() + 9 * 60 * 60 * 1000 + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const canChangePaymentOn = canIssuePdf && hasPdf && !row.noticeProfileStale && draftPaymentOn >= earliestPaymentOn && draftPaymentOn !== currentPaymentOn;
   const issueTitle = agreementBlocked
     ? "このメンバーは月初合意が未完了。押すと確認ダイアログが出て、はいを押したら発行する"
     : row.isSaved
@@ -4382,10 +4400,32 @@ function PayoutNoticeActions({
         {row.notice?.sent_at && (
           <span className="ml-1">送付 {new Date(row.notice.sent_at).toLocaleString("ja-JP")}</span>
         )}
-        {row.notice?.scheduled_payment_on && (
-          <span className="ml-1">支払予定 {row.notice.scheduled_payment_on}</span>
+        {hasPdf && currentPaymentOn && (
+          <span className="ml-1">PDFの支払予定日 {currentPaymentOn}</span>
         )}
       </div>
+      {hasPdf && !row.noticeProfileStale && !isSent && !row.notice?.paid_on && (
+        <div className="flex flex-wrap items-center justify-end gap-1.5 text-[11px]">
+          {editingPaymentOn ? (
+            <>
+              <label className="flex items-center gap-1">新しい支払予定日
+                <input
+                  type="date"
+                  value={draftPaymentOn}
+                  min={earliestPaymentOn}
+                  onChange={(event) => setDraftPaymentOn(event.target.value)}
+                  disabled={blocked}
+                  className="h-8 rounded border border-border bg-background px-1 font-mono focus-visible:outline-2 focus-visible:outline-sky-600 disabled:opacity-50"
+                />
+              </label>
+              <button type="button" onClick={() => onIssueNoticePdf(row, { forceReissue: true, scheduledPaymentOn: draftPaymentOn, dateEditOnly: true })} disabled={!canChangePaymentOn} className="h-8 rounded border border-border px-2 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-sky-600 disabled:opacity-50">変更してPDF再作成</button>
+              <button type="button" onClick={() => { setDraftPaymentOn(currentPaymentOn); setEditingPaymentOn(false); }} disabled={blocked} className="h-8 px-1 text-muted-foreground hover:text-foreground disabled:opacity-50">取消</button>
+            </>
+          ) : (
+            <button type="button" onClick={() => setEditingPaymentOn(true)} disabled={!canIssuePdf} className="rounded px-1 text-sky-700 underline underline-offset-2 hover:text-sky-900 disabled:opacity-50">支払予定日を変更</button>
+          )}
+        </div>
+      )}
       {row.noticeProfileStale && (
         <div className="text-right text-[10px] text-amber-700">メンバー台帳更新後の再発行が必要</div>
       )}

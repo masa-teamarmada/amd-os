@@ -952,7 +952,7 @@ body.excelでmodel/tables/pdfと出力順を管理。Excelは専用目録＋数�
 | 理論・評価式 | bzm/model | 対象外 | 変更なし |
 2026-10-30 closeout: v3.163.76 / 280f6c39 is on main, origin/main, and production. Desktop Chrome confirmed /admin/payouts defaults to November on October 30 and Shin ID026 shows 55,200 yen before tax for November payment. Formal PDF remains unissued. Previous Vercel deployment stop was lifted.
 
-2026-11-29 支払通知書の過去月発行：PWAの月入力から任意の支払月へ移動し、過去月の未発行通知書へ実際の予定日を指定して個別発行できるコードを用意。共通DB `payout_notices.scheduled_payment_on` は本番適用済み。GAS PDF作成経路と管理画面APIを連動し、既存の送付済み・支払済み通知書を保護。GASはGoogle本人確認のため未反映で、PWAも本番未反映。GASの `clasp push` と既存Web App deployment更新を先に行い、その後 `pwa/scripts/deploy.sh` でPWAを反映する。iOS/macOSの専用画面は未移植。
+2026-11-29 支払通知書の過去月発行・予定日変更：PWAの月入力から任意の支払月へ移動し、過去月の未発行通知書へ実際の予定日を指定して個別発行できるコードを用意。作成済みで未送付・未支払の正式通知書は、保存済み金額・立替・メンバー情報を照合したうえで、番号を変えずに予定日を変更してPDFを再作成できる。共通DB `payout_notices.scheduled_payment_on` は本番適用済み。GAS PDF作成経路と管理画面APIを連動し、既存の送付済み・支払済み通知書を保護。GASはGoogle本人確認のため未反映で、PWAも本番未反映。GASの `clasp push` と既存Web App deployment更新を先に行い、その後 `pwa/scripts/deploy.sh` でPWAを反映する。iOS/macOSの専用画面は未移植。
 ## 2026-11-29 支払通知書の本人額照合とあび固定額
 
 - ZMPの202611以降の固定月額をあび40,200円・こう19,500円に更新。migration `20261129064139` のSQLを本番へ適用し、CLI履歴を適用済みに修復。202611・202612報酬キャッシュは再計算・読戻し済み。2027年以降はcycleのみで報酬キャッシュ未生成。
