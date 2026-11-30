@@ -32,3 +32,7 @@
 | 理論/モデル/schema/新規画面 | 変更なし | 対象外 | 棚卸し済み |
 
 読むもの: pwa/spec/3-2-monthly-reports-current-spec.md、pwa/manual/4-8-ms-progress-monthly-report-revision-spec.md、pwa/BUGS.md、pwa/design_log/sessions_2026-10.md。
+
+## 2026-11-30 作成日の変更
+
+Webの社内版表紙と提出版、そこから生成するPDFの作成日は対象月の末日。定期生成と手動保存の提出本文にも同じ日付を適用。生成・確定履歴には実行時刻を記録する。仕様は spec 3-2、操作案内は manual 4-8。ネイティブで紙面を再現するときも対象月の末日を使う。

@@ -23,6 +23,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/supabase/api-auth";
 import { monthlyReportDriveFolderPath } from "@/lib/monthly-report-drive";
+import { normalizeMonthlyReportCreationDate } from "@/lib/monthly-report-creation-date.mjs";
 
 // UI は全PJ共通の submission を使う。旧提出先別キーは保存済みURLの互換性だけ残す。
 const VALID_PRINT_TEMPLATES = new Set(["internal", "submission", "nims-cx", "ehime-sx", "kogakuin-kute"]);
@@ -133,7 +134,7 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const projectId = searchParams.get("projectId");
   const ym = searchParams.get("ym");
-  if (!projectId || !/^\d{6}$/.test(ym ?? "")) {
+  if (!projectId || !/^\d{4}(0[1-9]|1[0-2])$/.test(ym ?? "")) {
     return NextResponse.json({ error: "projectId and ym (YYYYMM) required" }, { status: 400 });
   }
   const rawTemplate = searchParams.get("template") || "internal";
@@ -387,7 +388,9 @@ export async function GET(req: NextRequest) {
       .select("body_md,generated_at,generated_by_model,jargon_check_status")
       .eq("project_id", projectId).eq("ym", toHyphenYm(ymStr)).maybeSingle();
     if (externalRes.data?.body_md) {
-      submissionBody = normalizeJargonForSubmission(externalRes.data.body_md, submissionMemberIdentities);
+      submissionBody = normalizeMonthlyReportCreationDate(
+        normalizeJargonForSubmission(externalRes.data.body_md, submissionMemberIdentities), ymStr,
+      );
       submissionGeneratedAt = externalRes.data.generated_at || null;
     }
   }

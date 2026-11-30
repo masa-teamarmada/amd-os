@@ -39,6 +39,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import reportLayouts from "@/lib/monthly-report-layouts.json";
+import { formatMonthlyReportCreationDate } from "@/lib/monthly-report-creation-date.mjs";
 import { MonthlyReportHistoryPanel } from "./monthly-report-history-panel";
 
 // ─── 型定義 ───────────────────────────────────────────────────────────────
@@ -608,7 +609,7 @@ function CoverPage({ data }: { data: PrintData }) {
             )}
           </div>
           <div className="cover-meta">
-            <div>提出日: {formatDate(data.generatedAt)}</div>
+            <div>作成日: {formatMonthlyReportCreationDate(ym)}</div>
             <div className="cover-pjcode">{project.projectId.toUpperCase()}</div>
           </div>
         </div>

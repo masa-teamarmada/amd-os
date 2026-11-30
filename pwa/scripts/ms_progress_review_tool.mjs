@@ -9,6 +9,7 @@
  */
 import fs from "node:fs";
 import { resolveMonthlyReportReference } from "./monthly-report-reference.mjs";
+import { normalizeMonthlyReportCreationDate } from "../src/lib/monthly-report-creation-date.mjs";
 import https from "node:https";
 import dns from "node:dns";
 import path from "node:path";
@@ -2517,7 +2518,7 @@ async function upsertMonthlyReportsExternal(items) {
     const projectId = item.project_id || item.projectId;
     const ym = item.ym;
     const rawBody = item.body_md ?? item.bodyMd ?? item.content;
-    if (!projectId || !/^\d{4}-\d{2}$/.test(String(ym || "")) || !String(rawBody || "").trim()) {
+    if (!projectId || !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(ym || "")) || !String(rawBody || "").trim()) {
       throw new Error(`monthlyReportsExternal requires project_id, ym=YYYY-MM, and body_md: ${JSON.stringify({ project_id: projectId, ym })}`);
     }
 
@@ -2531,7 +2532,7 @@ async function upsertMonthlyReportsExternal(items) {
       continue;
     }
 
-    const bodyMd = await normalizeExternalMonthlyReport(rawBody);
+    const bodyMd = normalizeMonthlyReportCreationDate(await normalizeExternalMonthlyReport(rawBody), ym);
     const referenceYm = prevExternalYm(ym);
     let referenceBody = "";
     if (referenceYm) {

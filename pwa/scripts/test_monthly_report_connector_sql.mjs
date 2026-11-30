@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { prepareMonthlyReportConnectorSql } from "./prepare_monthly_report_connector_sql.mjs";
+import { normalizeMonthlyReportCreationDate } from "../src/lib/monthly-report-creation-date.mjs";
 
 const headings = ["概要", "今月進んだこと", "重要な判断・合意", "顧客・共同研究・外部関係者の動き", "技術・知財・実験・資料", "リスク・未確定事項", "来月の焦点", "根拠"];
 const overview = "当月は共同研究に向けた実験条件の確認を進め、試験で比較する対象と評価指標を関係者間で確認した。並行して事業化支援の申請資料を作成し、必要な技術データと市場調査の不足を明らかにした。試験日程と外部機関との契約条件は協議中であり、次月は資料の完成と確認事項への回答を進める。";
@@ -25,12 +26,21 @@ for (const patch of [{ ym: "209913" }, { project_id: "p00'; DROP TABLE projects;
 assert.throws(() => prepareMonthlyReportConnectorSql({ monthlyReports: [item, item] }), /Duplicate/);
 assert.throws(() => prepareMonthlyReportConnectorSql({}), /nonempty/);
 assert.throws(() => prepareMonthlyReportConnectorSql({ monthlyReportsExternal: [{ project_id: "p00", ym: "2099-01", reference_project_id: "p19", reference_ym: "2098-12" }] }), /same project/);
-const externalBody = `# 月次業務報告書\n\n| 項目 | 内容 |\n|---|---|\n| 件名 | 月次業務報告書 |\n\n## 業務概要\n\n${paragraph.repeat(12)}\n\n## 当月の実施内容\n\n${paragraph.repeat(12)}\n\n以上のとおり報告する。`;
+const externalBody = `# 月次業務報告書\n\n| 項目 | 内容 |\n|---|---|\n| 件名 | 月次業務報告書 |\n| 作成日 | 2099年1月25日 |\n\n## 業務概要\n\n${paragraph.repeat(12)}\n\n## 当月の実施内容\n\n${paragraph.repeat(12)}\n\n以上のとおり報告する。`;
 const externalItem = { project_id: "p00", ym: "2099-01", body_md: externalBody,
   reference_project_id: "p00", reference_ym: "2098-12", reference_body_md: externalBody,
   internal_content_md5: result.reports[0].content_md5 };
 const externalResult = prepareMonthlyReportConnectorSql({ monthlyReportsExternal: [externalItem] });
 assert.equal(externalResult.reports[0].kind, "external");
+assert.match(externalResult.sql, /\| 作成日 \| 2099年1月31日 \|/);
+assert.doesNotMatch(externalResult.sql, /2099年1月25日/);
+const metadata = "| **作成日** | 2026年11月25日 |\r\n| 対象期間 | 11月1日〜30日 |";
+for (const [ym, date] of [["202611", "2026年11月30日"], ["2026-02", "2026年2月28日"], ["202402", "2024年2月29日"]]) {
+  const corrected = normalizeMonthlyReportCreationDate(metadata, ym);
+  assert.equal(corrected, metadata.replace("2026年11月25日", date));
+  assert.equal(normalizeMonthlyReportCreationDate(corrected, ym), corrected);
+}
+assert.equal(normalizeMonthlyReportCreationDate("作成日についての説明", "202611"), "作成日についての説明");
 assert.match(externalResult.sql, /Previous submitted report changed/);
 assert.match(externalResult.sql, /Saved internal report does not match/);
 assert.throws(() => prepareMonthlyReportConnectorSql({ monthlyReportsExternal: [{ ...externalItem, body_md: externalBody.replace("## 業務概要", "## 異なる書式") }] }), /フォーマット/);

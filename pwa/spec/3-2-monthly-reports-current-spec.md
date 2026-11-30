@@ -143,7 +143,7 @@ frozen 判定は `projects.status='frozen'` **または** (`projects.freeze_from
 
 | 章 | 内容 | 主データソース |
 |---|---|---|
-| **§01 表紙** | 機関名・業務名・報告期間・提出日・機密区分 + 業務契約特定ブロック (契約タイトル/相手方/期間/金額 + 契約番号・入札番号・見積書番号・AMD契約番号があれば併記) | `projects` + `contracts (status=signed)` + `contract_terms (status=applied)` |
+| **§01 表紙** | 機関名・業務名・報告期間・作成日・機密区分 + 業務契約特定ブロック (契約タイトル/相手方/期間/金額 + 契約番号・入札番号・見積書番号・AMD契約番号があれば併記) | `projects` + `contracts (status=signed)` + `contract_terms (status=applied)` |
 | **§01 Exec Summary** | 業務遂行レポート見出し文 (「本書は、{機関名}と株式会社チームアルマダの間で締結された「{contract_title}」(期間: …, 金額: …) に基づき、{YYYY年MM月} 稼働分の業務遂行状況を報告するものである。」) / 今月のハイライト 3行 / **RAG 3軸** (SCHEDULE: 期待% vs 実績% / COST: budget vs reported_amount / RISK: ⚠️ signal 件数 × impact) / KPI 3指標 / XRL 主要指標表 (前月→当月) | `monthly_reports` + `billing_cycles` + `project_xrl_log` + `project_strategy_signals` |
 | **§02 当月の進捗** | 進捗本文 (markdown) + マイルストーン進捗表 (前月%/当月%/Δ) | `monthly_reports.final_content` + `value_milestones` + `milestone_monthly_progress` |
 | **§02b Gantt** | SVG 自前描画。MS 期間バー (period_start_ym→target_ym) + 進捗%fill + 当月マーカー (赤縦線) | `value_milestones.period_start_ym / target_ym` + `value_plan_cycles` |
@@ -350,3 +350,7 @@ SQLは新規当月行だけをINSERTし、既存行はdraft/final/提出版す�
 M-1は会議要約などのL2入力だけで成果を確定しない。当月の`project_documents`、`workspace_documents`、PJのDriveフォルダ、およびPJ固有の成果物・配布記録を独立に棚卸しし、主要成果物の制作・公開・検証と社内版/提出版の記載を突き合わせてから保存する。L2のcoverageが十分でもこの照合を省略しない。提出版には委託元に共有可能な事実のみ記載し、資料作成と提出・配布を混同しない。
 
 社内版の自動進捗表とGanttは、対象月の`milestone_monthly_progress.progress_pct`が未記録なら「未記録」と出し、前月が未記録なら「—」と出す。両月の値がそろわない差分は「—」。現役MSの当月進捗に欠損があれば加重進捗と日程RAGは未評価にし、欠損を0%として遅延判定しない。エグゼクティブサマリのハイライトには社内版本文の最初の実績文を表示し、章見出しだけを成果として出さない。
+
+### 2026-11-30 作成日
+
+社内版の表紙と提出版の作成日は、対象月の暦上の末日を「YYYY年M月D日」で表示する。提出版は既存書式の「作成日」欄を印刷・PDF生成時と本文の保存時に正規化する。定期生成から保存した提出版も同じ日付を記載する。生成履歴・確定履歴には実行時刻を記録する。保存済みPDFは既存の保存操作に合わせて更新する。

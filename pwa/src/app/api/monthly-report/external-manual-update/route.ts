@@ -13,6 +13,7 @@ export const maxDuration = 60;
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/supabase/api-auth";
 import { changedMonthlyReportSections } from "@/lib/monthly-report-history";
+import { normalizeMonthlyReportCreationDate } from "@/lib/monthly-report-creation-date.mjs";
 
 type MemberIdentity = { code_name: string | null; member_name: string | null };
 type JargonFinding = { word: string; label: string };
@@ -247,7 +248,7 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const projectId = searchParams.get("projectId") || "";
   const ym = searchParams.get("ym") || "";
-  if (!projectId || !/^\d{6}$/.test(ym)) {
+  if (!projectId || !/^\d{4}(0[1-9]|1[0-2])$/.test(ym)) {
     return NextResponse.json({ error: "projectId and ym (YYYYMM) required" }, { status: 400 });
   }
 
@@ -281,14 +282,14 @@ export async function POST(req: NextRequest) {
   const ym = String(body.ym || "").trim();
   const content = typeof body.content === "string" ? body.content : "";
   const allowFormatChange = body.allowFormatChange === true;
-  if (!projectId || !/^\d{6}$/.test(ym)) {
+  if (!projectId || !/^\d{4}(0[1-9]|1[0-2])$/.test(ym)) {
     return NextResponse.json({ error: "projectId and ym (YYYYMM) required" }, { status: 400 });
   }
 
   const membersRes = await auth.supabase.from("members").select("code_name, member_name");
   if (membersRes.error) return NextResponse.json({ error: membersRes.error.message }, { status: 500 });
   const members = (membersRes.data || []) as MemberIdentity[];
-  const normalized = normalizeSubmission(content, members);
+  const normalized = normalizeMonthlyReportCreationDate(normalizeSubmission(content, members), ym);
   const previousYm = previousExternalYm(ym);
   const previousRes = await auth.supabase
     .from("monthly_reports_external")

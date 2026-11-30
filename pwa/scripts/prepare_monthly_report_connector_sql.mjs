@@ -6,6 +6,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { normalizeMonthlyReportCreationDate } from "../src/lib/monthly-report-creation-date.mjs";
 import {
   validateMonthlyReportContent,
   validateExternalMonthlyReportContent,
@@ -81,7 +82,7 @@ export function prepareMonthlyReportConnectorSql(outbox) {
         throw new Error("Submitted Drive reference requires its source URL");
       }
     }
-    const body = stripStandaloneHorizontalRules(item.body_md);
+    const body = normalizeMonthlyReportCreationDate(stripStandaloneHorizontalRules(item.body_md), ym);
     const result = validateExternalMonthlyReportContent(body, reference);
     if (!result.ok || result.formatMatch !== true) throw new Error(`${item.project_id}/${ym}: ${result.errors.join("; ")}`);
     const jargon = checkJargon(body);
