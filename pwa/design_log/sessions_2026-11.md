@@ -118,3 +118,7 @@ migration492・493は10月に適用・読戻し済み。論点以外の既存条
 作業場所の欠落は正規checkoutへの互換リンクで復旧し、既定cwdからの操作も確認済み。独立worktreeや新規branchは作っていない。新規セッションは本体パスを使う。捨てた案はアプリのattach_worktreeで本体を付け替える方法で、registered linked Git worktreeのみ受け付けるため実行できなかった。ディレクトリ欠落の発生経緯は未確認。
 
 不具合と教訓をpwa/BUGS.md、現在地と保全対象をHANDOFF_PAYOUT_MONTHLY_PLAN_20261128.md、同文の再開文を専用SESSION_MIGRATION_PROMPTと共通SESSION_MIGRATION_PROMPT.mdへ保存。共通HANDOFF.mdの別件の引き継ぎは保持。既存のS01_富士山_日本語.mdは別件原稿として編集・削除・ステージの対象外と確定し、次にその原稿を扱う担当が移動等の前に正本・保存先を照合する。会話の検討材料は0件。
+
+## 2026-11-30 月次報告書の作成日
+
+対象月末を帳票の作成日に統一。d1193ddad を本番へ反映し、PC Chromeで工学院大学の両版と愛媛大学の提出版、見本PDFおよび2月の末日を確認。Gitの手元と正本を同期し、先行差分を保全した。仕様は spec 3-2、操作は manual 4-8。
