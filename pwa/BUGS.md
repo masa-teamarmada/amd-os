@@ -22,6 +22,9 @@
 - **対応内容**: `scripts/h1-codex-runtime.sh` を足し、ChatGPTアプリ同梱のcodex（0.171）と gpt-6.1-sol を既定にした（`H1_CODEX_BIN` / `H1_CODEX_MODEL` で上書き可）。`--probe` で疎通を確かめ、`--force` で本番runを流した。見直し側の実行コピー（`~/.codex/automations/amd-os-runtime/scripts/`）も同じ内容にした。p07の抜け7件は Notion の記録から backfill API で作成した。
 - **抜けの穴埋め（2026-11-25）**: 予定カードが作られていないため、議事録欠損台帳（45日の検出窓）は拾えない。Calendarの10/15〜11/24の予定202件を、calendar-sync の `matchProject` と同じ規則でPJへ振り分け、確定版の無い開催済み会議40件のうち、Notionに同じ日の記録がある20件（p21 8、p19 5、p25 4、p26・p28・p33 各1）を backfill API で作成した。残り20件は移動・イベント・懇親の予定か、Notionに記録が無い会議（ZeMA定例 10/28・11/11、CX Internal MTG 11/2、BNV定例 10/20 など）。
 - **再発防止策**: runnerが連続で失敗したら、モデルや実行ファイルを疑ってまず `--probe` を流す。Codex のモデル名をスクリプトに直書きせず、`h1-codex-runtime.sh` の1か所で決める。
+- **追記（2026-12-05）定期実行への反映**: launchd の2つのjobは `~/.codex/automations/amd-os-runtime`（2026-09-17時点の別クローン、`AMD_OS_AUTOMATION_REPO_DIR`）から実行する。11/25の修正は本体checkoutだけに入り、定期実行は11/26〜12/4も gpt-5.5 で失敗し続けた（連続17回）。見直し側は実行コピーの1ファイルだけを差し替えたため、`h1-codex-runtime.sh` が無く起動に失敗した（exit 127）。12/5に実行用クローンへ3ファイル（`scripts/h1-codex-runtime.sh`・`run-h1-background.sh`・`run-h1-reviewer-background.sh`）を origin/main と同じ内容で入れ（indexに載せた状態。クローンは780コミット遅れのまま）、定期実行と同じ環境で `--probe` と `--force`、launchd からの起動を確認した。会議カードが実際に作られるところは、次の平日の会議で確かめる。
+- **残り（2026-12-05）**: 11/26〜12/4に開かれた会議のカードは自動では作られない（予定カードが無く欠損台帳も拾わない）。この期間の確定版は手作業の3件（11/26・12/2 p26、12/1 p21）だけで、p07の12/2経営会議などが未作成。件数は未確認。
+- **再発防止策（追加）**: 定期実行を直したら、`plutil -p ~/Library/LaunchAgents/<job>.plist` で実行元を確かめ、実行元で確認する。
 
 ### [PJコックピット] 「動向・会議」の経営ハイライトが全PJで0件になった（2026-11-03〜11-25）
 
