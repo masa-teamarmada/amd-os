@@ -524,15 +524,41 @@ function api_rejectInvoiceCancelByToken(payload){
 }
 
 /**
+ * つくよみBOTのトークン。
+ * 2026-12-04 まさ指示「つくよみにまとめて」で、えいみBOT(U0ACK22BBDF、旧つくよみ)から送っていた通知を
+ * つくよみBOT(U0A663YPJNQ、SLACK_BOT_TOKEN)から送るようにした。
+ * スクリプトプロパティ SLACK_TSUKUYOMI_BOT_TOKEN は名前と違ってえいみBOTのトークンなので読まない
+ * (えいみBOTを削除するときに一緒に消す)。
+ */
+function slackNotifyGetTsukuyomiBotToken_(){
+  return slackNotifyGetBotToken_();
+}
+
+/**
+ * 送信に使うBOTが誰かを返す(auth.test)。送信はしない。
+ * scripts/send-eimi-slack.mjs が送る前に呼び、つくよみBOT(U0A663YPJNQ)であることを確かめる。
+ */
+function slackNotifyTsukuyomiIdentity_(){
+  const token = slackNotifyGetTsukuyomiBotToken_();
+  if (!token) return { ok:false, message:"SLACK_BOT_TOKEN missing" };
+  const res = UrlFetchApp.fetch("https://slack.com/api/auth.test", {
+    method: "post",
+    headers: { Authorization: "Bearer " + token },
+    muteHttpExceptions: true
+  });
+  const json = slackNotifySafeJsonParse_(res.getContentText());
+  if (!json || !json.ok) return { ok:false, message:"auth.test failed", error: json && json.error ? String(json.error) : "" };
+  return { ok:true, user_id: String(json.user_id || ""), user: String(json.user || ""), bot_id: String(json.bot_id || ""), team_id: String(json.team_id || "") };
+}
+
+/**
  * つくよみ専用：Slack投稿
- * - Bot Token: SLACK_TSUKUYOMI_BOT_TOKEN
+ * - Bot Token: SLACK_BOT_TOKEN（つくよみBOT U0A663YPJNQ。slackNotifyGetTsukuyomiBotToken_）
  * - 発話主体：つくよみ
  */
 function slackNotifyPostToChannelTsukuyomi_(channelId, arg){
-  const token = String(
-    PropertiesService.getScriptProperties().getProperty("SLACK_TSUKUYOMI_BOT_TOKEN") || ""
-  ).trim();
-  if (!token) return { ok:false, message:"SLACK_TSUKUYOMI_BOT_TOKEN missing" };
+  const token = slackNotifyGetTsukuyomiBotToken_();
+  if (!token) return { ok:false, message:"SLACK_BOT_TOKEN missing" };
 
   const obj = (typeof arg === "string")
     ? { text: String(arg || "").trim() }

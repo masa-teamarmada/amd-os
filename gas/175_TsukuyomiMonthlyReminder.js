@@ -282,17 +282,9 @@ function tsuPostToSlackChannel(channelId, text){
 }
 
 function tsuGetTsukuyomiBotToken(){
-  // まさの環境で確認済みのキーを正とする
-  const props = PropertiesService.getScriptProperties();
-
-  const v = String(props.getProperty("SLACK_TSUKUYOMI_BOT_TOKEN") || "").trim();
-  if (v) return v;
-
-  // 念のため将来互換（今は使われてないが、落とさない）
-  const fallback = String(props.getProperty("TSUKUYOMI_SLACK_BOT_TOKEN") || "").trim();
-  if (fallback) return fallback;
-
-  return "";
+  // 2026-12-04 まさ指示: つくよみBOT(U0A663YPJNQ)から送る。
+  // SLACK_TSUKUYOMI_BOT_TOKEN はえいみBOT(旧つくよみ)のトークンなので読まない(115_SlackNotify.js)。
+  return slackNotifyGetTsukuyomiBotToken_();
 }
 
 function tsuGetProjectChannelId(projectRow){

@@ -51,9 +51,9 @@ H-1 (`app_notifications.kind='h1_report'`) は、会議記録・予定カード�
 
 ---
 
-## えいみ名義 Slack 送信
+## Slack 送信（つくよみBOT）
 
-AMD配下でまさがSlack投稿を依頼したときの既定運用入口は、リポジトリ内の固定スクリプトに集約する。明示的に別名義を指定されていない限り、この入口で `えいみ` として投稿する。
+AMD配下でまさがSlack投稿を依頼したときの既定運用入口は、リポジトリ内の固定スクリプトに集約する。明示的に別名義を指定されていない限り、この入口で `つくよみ` BOTとして投稿する（2026-12-04 まさ指示「つくよみにまとめて」、2026-12-08 本番反映）。
 
 ```sh
 printf '%s\n' '本文' | /Users/masa/projects/AMD/amd-os/scripts/send-eimi-slack.mjs --channel C04QB6F7YPN --stdin
@@ -65,7 +65,17 @@ printf '%s\n' '本文' | /Users/masa/projects/AMD/amd-os/scripts/send-eimi-slack
 /Users/masa/projects/AMD/amd-os/scripts/send-eimi-slack.mjs --channel C0B3KB8L7B5 --file /tmp/message.txt
 ```
 
-このスクリプトは `/Users/masa/projects/AMD/amd-os/pwa/.env.local` を読み、AMD OS GAS の `pwaApi runFunc` 経由で `えいみ (U0ACK22BBDF)` として投稿する。投稿成功時は `{ "persona": "eimi", "channel": "...", "ts": "..." }` を返す。
+このスクリプトは `/Users/masa/projects/AMD/amd-os/pwa/.env.local` を読み、AMD OS GAS の `pwaApi runFunc` 経由で `つくよみ (U0A663YPJNQ)` として投稿する。投稿前に送信用BOTを `auth.test` で確かめ、`U0A663YPJNQ` 以外なら投稿せずに止まる。投稿成功時は `{ "sender": "tsukuyomi_bot", "bot_user_id": "U0A663YPJNQ", "channel": "...", "ts": "..." }` を返す。
+
+投稿せずに送り主だけ確かめる。
+
+```sh
+/Users/masa/projects/AMD/amd-os/scripts/send-eimi-slack.mjs --check
+```
+
+GASの認証は本番のAMD OSと同じ `CRON_SECRET` を使う。`NEXT_PUBLIC_GAS_API_KEY` は 2026-12-08 の確認で `invalid key`。
+
+旧えいみBOT `U0ACK22BBDF` は Slack 上の表示名が「つくよみ（削除予定）」。トークンは本体GASの `SLACK_TSUKUYOMI_BOT_TOKEN`（本体GASのコードは参照しない）と、gas-slack の `SLACK_EIMI_BOT_TOKEN` に残る。
 
 チャンネル指定:
 
