@@ -21,7 +21,9 @@ export function ddPdfLocation(index:DdPdfIndex|undefined,chapter:string,address?
 }
 
 export const DD_READING_PRIORITY=['source-index','business-plan','daily-execution-plan','equity-story','capital-plan','financial-plan','unit-economics','production-plan','progress'];
-export function orderDdReading<T extends {slug:string;sort_order:number}>(chapters:T[]){const rank=(c:T)=>c.slug==='change-log'?1e6+1:c.slug==='assumptions'?1e6:DD_READING_PRIORITY.includes(c.slug)?DD_READING_PRIORITY.indexOf(c.slug):100+c.sort_order;return [...chapters].sort((a,b)=>rank(a)-rank(b));}
+/** Chapters kept only as the record of a superseded plan follow the current chapters. */
+export const DD_SUPERSEDED_GROUP_PREFIX='旧計画の記録';
+export function orderDdReading<T extends {slug:string;sort_order:number;group_label?:string|null}>(chapters:T[]){const rank=(c:T)=>c.slug==='change-log'?1e6+1:c.slug==='assumptions'?1e6:c.group_label?.startsWith(DD_SUPERSEDED_GROUP_PREFIX)?5e5+c.sort_order:DD_READING_PRIORITY.includes(c.slug)?DD_READING_PRIORITY.indexOf(c.slug):100+c.sort_order;return [...chapters].sort((a,b)=>rank(a)-rank(b));}
 
 /** Preserve saved links to contract rows from the former combined page. */
 export function ddLegacyIpDestination(address?:string):{chapter:string;address:string}|null{
