@@ -121,10 +121,11 @@ export function ddReportXlsx(source:Uint8Array,edition:DdReportEdition,model:DdR
   const ue=chapters.find(c=>c.slug==='unit-economics');
   if(ue&&model.sheets[ue.source_sheet]){const file=model.sheets[ue.source_sheet].path;let xml=strFromU8(files[file]);
     const cells=new Map(ue.body.rows.flatMap(r=>r.cells).map(c=>[c.address,c]));
-    const values:Record<string,string>={K17:'表示条件の採算',N17:'事業化の判定',N19:String(cells.get('K19')?.value??''),N20:String(cells.get('K20')?.value??''),N21:String(cells.get('K21')?.value??'')};
+    // The judgement labels belong to the 2026-11-03 UE layout; a UE sheet without its K19 judgement keeps its own cells.
+    if(cells.has('K19')){const values:Record<string,string>={K17:'表示条件の採算',N17:'事業化の判定',N19:String(cells.get('K19')?.value??''),N20:String(cells.get('K20')?.value??''),N21:String(cells.get('K21')?.value??'')};
     for(const [address,value] of Object.entries(values)){const prefix=xml.match(/<([\w.-]+:)?worksheet\b/)?.[1]??'',cell=`<${prefix}c r="${address}" t="inlineStr"><${prefix}is><${prefix}t>${ddEscapeHtml(value)}</${prefix}t></${prefix}is></${prefix}c>`,row=address.replace(/^[A-Z]+/,'');const re=new RegExp('<'+prefix+'c\\b[^>]*?\\br="'+address+'"[^>]*?(?:\\/>|>[\\s\\S]*?</'+prefix+'c>)');
       if(re.test(xml))xml=xml.replace(re,cell);else xml=xml.replace(new RegExp('(<'+prefix+'row\\b[^>]*\\br="'+row+'"[^>]*>[\\s\\S]*?)(</'+prefix+'row>)'),(_m,open:string,close:string)=>open+cell+close);
-    }files[file]=strToU8(xml);}
+    }files[file]=strToU8(xml);}}
   if(focusSheet){const names=projected??[...strFromU8(files['xl/workbook.xml']).matchAll(/<sheet\b[^>]*name="([^"]+)"/g)].map(m=>m[1].replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&'));const position=names.indexOf(focusSheet);if(position>=0)files['xl/workbook.xml']=strToU8(strFromU8(files['xl/workbook.xml']).replace(/activeTab="\d+"/g,`activeTab="${position}"`));}
   // A harmless custom XML part identifies the same DB revision as PDF without adding a visible sheet.
   // Rename the public sheet after calculation and projection, updating formulas, charts and hyperlinks together.
@@ -136,7 +137,20 @@ export function ddReportXlsx(source:Uint8Array,edition:DdReportEdition,model:DdR
   if(dailySheets.length){const meta=JSON.parse(strFromU8(files['dd-report-version.json']));meta.sheets=[...(meta.sheets??[]),...dailySheets];files['dd-report-version.json']=strToU8(JSON.stringify(meta));}
   // Translate displayed labels and quoted formula text together; references and identifiers stay intact.
   const wording=(s:string)=>s.split(/(https?:\/\/[^\s<>]+)/g).map(part=>part.startsWith('http')?part:part.replaceAll('原価','コスト')).join('');
-  const xmlText=(s:string)=>s.replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
+  // Numeric references (&#39; from ddEscapeHtml) must be decoded too, or re-escaping turns them into &amp;#39; and Excel drops the formula.
+  const xmlText=(s:string)=>s.replace(/&quot;/g,'"').replace(/&apos;|&#39;|&#x27;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
   for(const name of Object.keys(files))if(name.endsWith('.xml'))files[name]=strToU8(strFromU8(files[name]).replace(/(<(?:[\w.-]+:)?([\w.-]+)\b[^>]*>)([^<]*)(<\/(?:[\w.-]+:)?\2>)/g,(_all,open:string,tag:string,text:string,close:string)=>open+(['f','formula1','formula2','definedName'].includes(tag)?ddEscapeHtml(xmlText(text).replace(/"(?:[^"]|"")*"/g,literal=>wording(literal))):wording(text))+close));
+  assertDdWorkbookOpensCleanly(files);
   return zipSync(files,{level:6});
+}
+
+/** Excel asks to repair a workbook whose formulas contain double-escaped entities or whose sheets share a drawing; stop the export instead. */
+export function assertDdWorkbookOpensCleanly(files:Record<string,Uint8Array>){
+  const problems:string[]=[];const drawingOwners=new Map<string,string[]>();
+  for(const [path,bytes]of Object.entries(files)){
+    if(/^xl\/worksheets\/[^/]+\.xml$/.test(path)){const xml=strFromU8(bytes);const bad=[...xml.matchAll(/<(?:[\w.-]+:)?f\b[^>]*>([^<]*)<\/(?:[\w.-]+:)?f>/g)].filter(m=>/&amp;(?:#\d+|#x[0-9a-f]+|[a-z]+);/i.test(m[1])).length;if(bad)problems.push(`${path}: double-escaped formulas ${bad}`);}
+    if(/^xl\/worksheets\/_rels\/[^/]+\.rels$/.test(path))for(const m of strFromU8(bytes).matchAll(/<Relationship\b[^>]*relationships\/drawing"[^>]*Target="([^"]+)"/g)){const target=m[1].split('/').pop()!;drawingOwners.set(target,[...(drawingOwners.get(target)??[]),path]);}
+  }
+  for(const [drawing,owners]of drawingOwners)if(owners.length>1)problems.push(`${drawing}: shared by ${owners.length} sheets`);
+  if(problems.length)throw new Error('DD Excel would need repair: '+problems.slice(0,5).join('; '));
 }

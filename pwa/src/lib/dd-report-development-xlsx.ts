@@ -61,6 +61,8 @@ export function splitDdDevelopmentWorkbook(files:Record<string,Uint8Array>,chapt
     xml=xml.replace(new RegExp('<'+tag+'dimension\\b[^>]*/>'),`<${prefix}dimension ref="A1:X${row}"/>`);
     files[path]=strToU8(xml);
     const sourceRels=sourcePath.replace(/\/([^/]+)$/,'/_rels/$1.rels');if(i&&files[sourceRels])files[extraPath.replace(/\/([^/]+)$/,'/_rels/$1.rels')]=files[sourceRels].slice();
+    // The drawing element was removed above; drop its relationship too, or both sheets point at one drawing and Excel repairs the file.
+    const ownRels=path.replace(/\/([^/]+)$/,'/_rels/$1.rels');if(files[ownRels])files[ownRels]=strToU8(strFromU8(files[ownRels]).replace(/<Relationship\b[^>]*relationships\/(?:drawing|vmlDrawing)"[^>]*\/>/g,''));
   }
   // All saved links follow the new sheet that owns their original record.
   for(const [path,bytes]of Object.entries(files))if(path.endsWith('.xml')||path.endsWith('.rels')){
