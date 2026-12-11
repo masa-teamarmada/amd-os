@@ -203,8 +203,11 @@ export function DdReportContent(props:ContentProps) {
     'metal-cost':{address:'E24',label:'精製・出荷まで含む販売金属の原価',unit:'円/kg金属'},
     'fame-cost':{address:'E20',label:'FAME 1Lの総原価',unit:'円/L'},
   };
+  // 培養から各工程への流れの図は、その図の節（F5・J5）を持つ版だけで描く。
+  const ueProcess=chapter.slug==='unit-economics'&&body.rows.some(r=>r.cells.some(c=>c.address==='F5'||c.address==='J5'));
   const metric=primary[chapter.slug],result=metric?body.rows.flatMap(r=>r.cells).find(c=>c.address===metric.address):null;
-  if(metric&&result)blocks.push(<div className="ddr-primary-result" key="primary-result"><div>{ddCostTerm(metric.label,slug)}</div><strong>{typeof result.value==='number'?result.value.toLocaleString('ja-JP',{maximumFractionDigits:0}):String(result.value)}</strong><span>{metric.unit}</span></div>);
+  // 取り込み元の行の組み替えで同じ番地に単位の文字が来ることがあるため、数値のときだけ出す。
+  if(metric&&typeof result?.value==='number')blocks.push(<div className="ddr-primary-result" key="primary-result"><div>{ddCostTerm(metric.label,slug)}</div><strong>{typeof result.value==='number'?result.value.toLocaleString('ja-JP',{maximumFractionDigits:0}):String(result.value)}</strong><span>{metric.unit}</span></div>);
   const flush=()=>{if(!tableRows.length)return;
     const pageScroll=chapter.slug==='assumptions'&&tableCount===0;tableCount++;
     if(chapter.slug.endsWith('-development-plan')&&ddExecutionTasks(tableRows).length){blocks.push(<DdExecutionGantt key="execution-gantt" rows={tableRows} windowIndex={props.executionWindow} onWindowChange={props.onExecutionWindowChange} print={allRows} cell={c=><CellValue navigation={navigation} cell={c} slug={slug} index={index} glossary={glossary} allRows={allRows} chapterSlug={chapter.slug}/>}/>);}
@@ -248,7 +251,7 @@ export function DdReportContent(props:ContentProps) {
         blocks.push(<div className="ddr-development-workstreams" key="development-workstreams">{body.rows.filter(r=>r.row>=start&&r.row<=end).map((r,i)=>{const c=r.cells[0],[title,...text]=String(c.value).split('｜');return <section key={r.row}><h3><span>{String(i+1).padStart(2,'0')}</span>{title.replace(/^[①-⑩]\s*/, '')}</h3><p><CellValue navigation={navigation} cell={{...c,value:text.join('｜')}} slug={slug} index={index} glossary={glossary} allRows={allRows} chapterSlug={chapter.slug}/></p></section>;})}</div>);
       }continue;
     }
-    if(chapter.slug==='unit-economics'&&row.row>=5&&row.row<=11){if(row.row===5){flush();blocks.push(<DdUeProcess key="ue-process" rows={body.rows.filter(r=>r.row>=5&&r.row<=11)} cell={c=><CellValue navigation={navigation} cell={c} slug={slug} index={index} glossary={glossary} allRows={allRows} chapterSlug={chapter.slug} inputControls={inputControls}/>}/>);}continue;}
+    if(chapter.slug==='unit-economics'&&ueProcess&&row.row>=5&&row.row<=11){if(row.row===5){flush();blocks.push(<DdUeProcess key="ue-process" rows={body.rows.filter(r=>r.row>=5&&r.row<=11)} cell={c=><CellValue navigation={navigation} cell={c} slug={slug} index={index} glossary={glossary} allRows={allRows} chapterSlug={chapter.slug} inputControls={inputControls}/>}/>);}continue;}
     if(chapter.slug==='capital-plan'&&row.row===181&&body.jkiss){flush();blocks.push(<div key="jkiss-summary" id="cell-B181">{allRows&&<a className="ddr-pdf-anchor" href={ddPdfMarker(slug,chapter.slug,'B181')} aria-hidden="true">.</a>}<DdJkissExplanation summary={body.jkiss}/></div>);continue;}
     // Detailed rows stay in Excel/PDF's existing projection; the web still parses their headings and prose.
     if(allRows&&row.calculationDetail){tableRows.push(row);continue;}
